@@ -1,6 +1,7 @@
 #include "scheduler.h"
 #include "common.h"
 #include "file.h"
+#include <ccoreUtils.h>   /* claw_utf8_valid_len()：按字符边界截断，避免切坏 UTF-8 */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,7 +23,7 @@
  * 触发回调与传输层解耦：由 telegramBot 注入，scheduler 不依赖 bot。
  */
 #define SCHED_MAX        32
-#define SCHED_TASK_MAX   128
+#define SCHED_TASK_MAX   512
 #define SCHED_TICK_SEC   10
 #define SCHED_TASK_STACK 4096
 
@@ -128,7 +129,10 @@ static char sched_add(void* pf, int delay_s, const char* task)
 
     s_tasks[slot].profile = pf;
     s_tasks[slot].interval = delay_s;
-    snprintf(s_tasks[slot].task, sizeof(s_tasks[slot].task), "%s", task);
+    /* 按 UTF-8 字符边界截断，避免在多字节字符中间切断，产生残缺字节序列 */
+    unsigned int n = claw_utf8_valid_len(task, sizeof(s_tasks[slot].task) - 1);
+    memcpy(s_tasks[slot].task, task, n);
+    s_tasks[slot].task[n] = '\0';
     s_tasks[slot].active = 1;
     sched_unlock();
     return 1;
