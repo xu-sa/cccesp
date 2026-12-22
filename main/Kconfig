@@ -18,4 +18,13 @@ menu "ClawBot Configuration"
         help
             "Asia/Shanghai","UTC".
 
+    config CLAWBOT_OTA_ALLOW_HTTP
+        bool "Allow plain HTTP OTA downloads (insecure, LAN/testing only)"
+        default n
+        select ESP_HTTPS_OTA_ALLOW_HTTP
+        help
+            Allow `ota http://<ip>:<port>/<file>.bin` in addition to https://.
+            Plain HTTP is not encrypted or authenticated; only use it on a
+            trusted LAN for testing. Supports direct IP URLs without DNS/TLS.
+
 endmenu

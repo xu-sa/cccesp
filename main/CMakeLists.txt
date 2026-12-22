@@ -1,6 +1,6 @@
 
 idf_component_register(
-    SRCS "main.c" "commandline.c" "telegramBot.c"
+    SRCS "main.c" "commandline.c" "telegramBot.c" "ota.c"
          "./toolkits/system.c" "./toolkits/file.c"
          "./toolkits/wifi.c" "./toolkits/settings.c"
          "./toolkits/scheduler.c"

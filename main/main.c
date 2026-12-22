@@ -70,12 +70,10 @@ void app_main(void) {
         ESP_ERROR_CHECK(uart_set_pin(TERM_UART, TERM_TX_PIN, TERM_RX_PIN,UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
     }
 
-    /* 初始化 I2C / SPI / UART / ADC / LEDC 外设控制器 */
     ESP_ERROR_CHECK(periph_init());
 
     wifi_sta_auto();
 
-    /* 注册工具组到全局，各 profile 在 /start 时启用 */
     toolkit_system_register();
     toolkit_file_register();
     toolkit_wifi_register();

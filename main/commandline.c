@@ -8,6 +8,7 @@
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "driver/uart.h"
+#include "ota.h"
 
 #include <sawifi.h>
 #include "telegramBot.h"
@@ -36,6 +37,20 @@ static void term_printf(const char *fmt, ...)
 }
 
 //commands 
+static void cmd_ota(int argc, char **argv)
+{
+    if (argc < 2) {
+        term_write("Usage: ota <https-firmware-url>\r\n");
+        return;
+    }
+    esp_err_t e = ota_start_url(argv[1]);
+    if (e == ESP_OK)
+        term_printf("OTA started in background: %s\r\n", argv[1]);
+    else if (e == ESP_ERR_INVALID_ARG)
+        term_write("Invalid URL: use https:// (or enable CONFIG_CLAWBOT_OTA_ALLOW_HTTP for http://)\r\n");
+    else
+        term_printf("OTA start failed: %s\r\n", esp_err_to_name(e));
+}
 
 static void cmd_help(int argc, char **argv)
 {
@@ -50,7 +65,8 @@ static void cmd_help(int argc, char **argv)
         "  clear                               clear screen\r\n"
         "  reboot                              reboot\r\n"
         "  wifi ap | sta [<ssid> <pass>] | off WiFi mode\r\n"
-        "  bot start | stop                    manage Telegram bot\r\n");
+        "  bot start | stop                    manage Telegram bot\r\n"
+        "  ota <https-firmware-url>            OTA upgrade over WiFi\r\n");
 }
 
 static void cmd_echo(int argc, char **argv)
@@ -160,6 +176,7 @@ static const cmd_t g_cmds[] = {
     {"reboot","reboot",cmd_reboot},
     {"wifi","ap | sta [<ssid> <pass>] | off",cmd_wifi},
     {"bot","manage telegram bot: start/stop",cmd_bot},
+    {"ota", "ota <https-url>", cmd_ota},
     {"","",NULL}
 };
 
