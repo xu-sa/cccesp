@@ -20,33 +20,34 @@ ESP32-S3（ESP-IDF 5.5.2，目标 `esp32s3`）上的 LLM Agent 固件：通过 T
 4. 配置时区 `Europe/Warsaw` 并启动 SNTP（`pool.ntp.org`）。
 5. 安装 UART0 终端驱动（115200，8N1，引脚由 `commandline.h` 宏 `TERM_*` 指定）。
 6. `wifi_sta_auto()`：用 NVS 中保存的 WiFi 配置连接。
-7. 向 ClawCore 全局注册 5 个工具组：System / Filemanager / WiFi / Settings / Scheduler。
-8. `scheduler_set_trigger(telegrambot_trigger)` 注入调度触发回调。
+7. 向 ClawCore 全局注册 6 个工具组：System / Filemanager / WiFi / Settings / Scheduler / Background。
+8. `scheduler_set_trigger(telegrambot_trigger)` / `background_set_trigger(telegrambot_trigger)` 注入完成通知回调。
 9. `telegrambot_start()` 启动 Bot 轮询任务，然后进入 `terminal_loop()`（永不返回）。
 
 ### commandline.c / commandline.h — UART0 命令行
 基于轮询的简单行编辑器（支持退格、Ctrl+C、回车），命令表 `g_cmds`：
-`help / echo / info / uptime / heap / clear / reboot / wifi <ap|sta [ssid pass]|off> / bot <start|stop> / ota <url>`。
+`help / echo / info / uptime / heap / clear / reboot / wifi <ap|sta [ssid pass]|off> / bot <start|stop|token [token]|password [pass]> / ota <url>`。`bot token` / `bot password` 把 Telegram Bot Token 与注册口令写入 NVS（命名空间 `tgcfg`）并立即生效，留空参则打印当前值。
 输出直接用 `uart_write_bytes` 写 UART0，提示符 `ClawBot> `。`ota` 命令会调用 `ota_start_url()` 创建后台任务，不阻塞终端；URL 默认只接受 `https://`，开启 `CONFIG_CLAWBOT_OTA_ALLOW_HTTP` 后才接受 `http://`。
 
 ### ota.c / ota.h — WiFi OTA
 - `ota_url_allowed()`：始终允许 `https://`；仅当 `CONFIG_CLAWBOT_OTA_ALLOW_HTTP`（`main/Kconfig`，默认关闭，并 `select ESP_HTTPS_OTA_ALLOW_HTTP`）时允许 `http://`，因此支持局域网 IP 直连（如 `http://192.168.1.100:8000/cccesp.bin`）。
-- `ota_start_url()`：校验 URL，`s_ota_busy` 防并发；`strdup` URL 后创建 `ota` 任务（栈 8KB、优先级 5）。
-- 任务流程：检查 `WIFI_STA_DEF` 已拿到 IP → 配置 `esp_http_client_config_t`（15s 超时、keepalive、4K/512 缓冲；只有 `https://` 设置 `crt_bundle_attach`）→ `esp_https_ota_begin` → `esp_https_ota_get_img_desc` 并比较 `project_name`（必须为当前工程 `cccesp`）→ `esp_https_ota_perform` 循环并按 10% 打印进度 → 检查完整接收 → `esp_https_ota_finish` 切换启动分区 → `esp_restart()`。失败路径调用 `esp_https_ota_abort`（`finish` 之后不再 `abort`）。
-- 注意：`finish` 成功后 300ms 重启；OTA 只更新 app 分区，`storage`/NVS 保留。首次烧录仍需串口写入 bootloader/分区表/`otadata`。回滚未开启；若后续启用 `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`，需在 `main.c` 启动自检通过后调用 `esp_ota_mark_app_valid_cancel_rollback()`。
-- 目前仅命令行触发，未注册为 ClawCore 工具组；如开放给 Telegram/LLM，需增加 URL 白名单/锁。
+- `ota_url_is_allowed()`、`ota_is_busy()` 对外公开；`s_ota_busy` 由 `portMUX_TYPE` 临界区保护的 `ota_claim()`/`ota_release()` 管理，命令行与后台工具共用，防止并发 OTA。
+- `ota_start_url()`：校验 URL、占位忙标志；`strdup` URL 后创建 `ota` 任务（栈 8KB、优先级 5），任务内调用 `ota_download_locked()`，结束后释放 busy 并自删。
+- `ota_download(url, cancelled, msg, msg_size)`：阻塞执行 OTA 并写人类可读结果，供 `Background` 工具组复用；`cancelled` 非 NULL 时在下载循环中检查并协作式中止。
+- 任务流程：检查 `WIFI_STA_DEF` 已拿到 IP → 配置 `esp_http_client_config_t`（15s 超时、keepalive、4K/512 缓冲；只有 `https://` 设置 `crt_bundle_attach`）→ `esp_https_ota_begin` → `esp_https_ota_get_img_desc` 并比较 `project_name`（必须为当前工程 `cccesp`）→ `esp_https_ota_perform` 循环并按 10% 打印进度 → 检查完整接收 → `esp_https_ota_finish` 切换启动分区。失败路径调用 `esp_https_ota_abort`（`finish` 之后不再 `abort`）。
+- 注意：当前 `finish` 成功后不自动重启（原 `esp_restart()` 被注释），完成后需由用户/agent 重启；OTA 只更新 app 分区，`storage`/NVS 保留。首次烧录仍需串口写入 bootloader/分区表/`otadata`。回滚未开启；若后续启用 `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`，需在 `main.c` 启动自检通过后调用 `esp_ota_mark_app_valid_cancel_rollback()`。
 
 ### telegramBot.c / telegramBot.h — Telegram Bot（多用户）
-- 常量：`TELEGRAM_BOT_TOKEN`（当前硬编码在源码里）、`ClawBotToken`（注册口令，默认 `123456642`）、`TG_API_HOST=api.telegram.org`，长轮询 `getUpdates` 超时 25s，HTTP 超时 30s，任务栈 8KB。
+- 常量/配置：Telegram Bot Token（`TELEGRAM_BOT_TOKEN`）与注册口令（`ClawBotToken`）运行时可改，优先从 NVS 命名空间 `tgcfg` 的 `bot_token` / `reg_pass` 加载；NVS 无记录时回退到 Kconfig 默认值（`CONFIG_TELEGRAM_BOT_TOKEN` / `CONFIG_CLAWBOT_REGISTER_TOKEN`）。通过串口 `bot token <token>` / `bot password <pass>` 设置并持久化，`telegrambot_set_token()` / `telegrambot_set_password()` 立即更新内存值（换 token 后 poll 下一轮重置 offset）。`TG_API_HOST=api.telegram.org`，长轮询 `getUpdates` 超时 25s，HTTP 超时 30s，任务栈 8KB。
 - 内置默认 profile 模板 `s_template`：DeepSeek provider，`deepseek-v4-flash`，max_tokens 8000，temperature 0.9，`MaxMessage=32`（保证一轮工具链不被中途清理），`MemoryPage=5`，`ResourceOption=ClawShared`，**`llm.api` 为空**，需通过 ClawCore 的 `/profile set api <key>` 指令配置。
 - 用户表 `TG_Users`：单向链表 `tg_user{profile, chat_id, chatID, root}`，受 `TG_User_Mutex` 保护；`root = "/claw/<chat_id>"`，profile 的 `Root` 指向它，profile ID 固定为 1，workspace 实际为 `/claw/<chat_id>/1/workspace`。
 - 启动时 `tg_load_users()` 扫描 `/claw` 下以数字命名的目录恢复用户（profile 需再 `/start` 懒创建）。
 - Telegram 命令：
   - 未注册用户：`/new <token>`（写入 token 校验后建目录并加入链表）、`/delete <token>`（停 profile、清调度任务、递归删目录）。
-  - 已注册用户：`/start` 创建并启动 profile（启用 `Filemanager`、`Scheduler` 工具组，并投递 `/profile load` 用户指令事件，其余工具组启用在代码中已注释掉）、`/stop` 清调度任务并停止释放 profile。
+  - 已注册用户：`/start` 创建并启动 profile（启用 `Filemanager`、`Scheduler`、`Background` 工具组，并投递 `/profile load` 用户指令事件，其余工具组启用在代码中已注释掉）、`/stop` 清调度/后台任务并停止释放 profile。
   - 其它文本：普通消息 → `claw_event_UserRound`，以 `/` 开头的其他命令 → `claw_event_UserCommand`，均通过 `claw_profile_PostEvent` 投递，`ChannelResponse = tg_response`（调用 `sendMessage` 回复），`CleanUp = tg_cleanup` 释放事件字段。
 - `telegrambot_start()` 创建 `tg_bot` 任务（优先级 5）；`telegrambot_stop()` 仅置 `RUN=0`，任务在本轮结束时停所有 profile、释放用户表并自删。
-- `telegrambot_trigger(pf, text)`：scheduler 到期回调，按 profile 指针找用户并把任务文本作为 `UserRound` 投递。
+- `telegrambot_trigger(pf, text)`：scheduler/background 共用回调，按 profile 指针找用户（校验 `user->profile == pf`）并把文本作为 `UserRound` 投递。
 - 通信为手写 HTTPS：`tg_http_request()` 用 `esp_http_client` + `esp_crt_bundle`，响应读入动态缓冲；`tg_send_message()` / `tg_response()` 通过 cJSON 构造请求体，后者受 `response_Mutex` 串行化（多任务同时回复时避免复用共享缓冲冲突）。
 - 已知注意点：token 明文在源文件；`g_url/g_url2/tmp` 为共享静态缓冲，调用方须注意并发；`find_user()` 未加锁（设计上只在 poll 任务里遍历）。
 
@@ -78,6 +79,13 @@ ClawCore 把 JSON 参数解析为 `claw_toolparameter[]`（字符串在 `valuest
 - 工具：`sched_add(delay_seconds, task)`、`sched_list`（按 profile 过滤、编号）、`sched_cancel(index)`、`sched_load`（从 `workspace/scheduler.json` 读取 `{tasks:[{delay_seconds,task}]}`，去重、超量跳过）。
 - `scheduler_clear(pf)` 在 `/stop`、`/delete` 时清掉该 profile 的任务，避免悬空 profile 指针。
 
+### toolkits/background.c — "Background" 工具组
+- 全局静态表 `s_slots[16]`（互斥锁保护），每项 `{profile, TaskHandle, bg_job_t*, active}`；`bg_job_t` 保存描述、任务函数、参数、协作式取消标志。
+- `background_start(pf, desc, job, arg, stack, priority)` 通用提交接口：分配 job、占槽、创建独立任务；任务函数 `char* (*)(void* arg, volatile char* cancelled)` 返回 malloc 结果文本。任务由 wrapper `bg_task_entry()` 执行，结束后自动清槽、释放 arg/结果并调用注入的 `s_trigger(pf, text)` 通知 ClawCore（`[Background task finished] <desc>\n<result>`），最后自删。
+- 触发回调由 telegramBot 注入（`telegrambot_trigger`），与 scheduler 相同，把结果文本作为 `UserRound` 投递；`ClawCore` 的 `claw_event_SystemRound` 目前未启用。
+- 工具：`bg_ota(url)`（校验白名单/忙状态后启动后台 OTA 下载，栈 8KB/优先级 5）、`bg_list`（仅列出当前 profile 的任务，显示 running/cancelling）、`bg_cancel(index)`（协作式取消，置 cancelled 标志；OTA 在下载循环中响应）。未来新增后台任务类型只需实现一个 `bg_job_fn` 并调用 `background_start()`。
+- `background_clear(pf)` 在 `/stop`、`/delete`、bot 退出清理时调用：对运行中任务置取消标志并把 `job->pf` 置 NULL（不再通知即将销毁的 profile），清空对应槽位；任务自身继续收尾后释放 job。
+
 ## main/driver/ — 外设驱动与 MCU 控制器初始化
 
 - `board_config.h`：板级唯一硬件配置（I2C/SPI/UART 引脚与参数、ADC unit、LEDC timer 槽位频率）。
@@ -93,7 +101,7 @@ ClawCore 把 JSON 参数解析为 `claw_toolparameter[]`（字符串在 `valuest
 
 ## main/Kconfig — 应用配置项
 
-除 Telegram token、注册口令、时区外，新增 `CONFIG_CLAWBOT_OTA_ALLOW_HTTP`（"Allow plain HTTP OTA downloads"，默认 `n`）：启用后 `select ESP_HTTPS_OTA_ALLOW_HTTP`，允许 `ota http://...`，仅用于可信局域网/测试；正式使用保持关闭走 HTTPS。
+除时区外，还有 Telegram token 与注册口令（仅作为 NVS 未设置时的出厂默认值，运行期可用串口 `bot token` / `bot password` 覆盖）以及 `CONFIG_CLAWBOT_OTA_ALLOW_HTTP`（"Allow plain HTTP OTA downloads"，默认 `n`）：启用后 `select ESP_HTTPS_OTA_ALLOW_HTTP`，允许 `ota http://...`，仅用于可信局域网/测试；正式使用保持关闭走 HTTPS。
 
 ## script/ — 上位机固件服务器
 
@@ -107,9 +115,9 @@ ClawCore 把 JSON 参数解析为 `claw_toolparameter[]`（字符串在 `valuest
 - 每个工具执行前先 `claw_tool_out_clear()`；追加用 `claw_tool_cat()`，不要依赖栈上大数组。
 - 用户隔离依赖 `profile.Root`/`ID`；workspace 相对路径与 `file_workspace_path()` 都基于它。
 - profile 的 `Root` 指向 `tg_user.root`（链表节点内缓冲），节点生命周期必须长于 profile。
-- 停止/删除 profile 前必须先 `scheduler_clear(pf)`，否则调度任务持有悬空指针。
-- `/start` 时需先启用想开放的工具组；目前实际只启用了 `Filemanager` 与 `Scheduler`（System/WiFi/Settings 已注册但未在 profile 中启用）。
-- Telegram bot token 硬编码在 `telegramBot.c`，建议通过 `-D` 或 sdkconfig/环境注入。
+- 停止/删除 profile 前必须先 `scheduler_clear(pf)` 和 `background_clear(pf)`，否则后台任务持有悬空指针；`/stop` 中先置 `user->profile = NULL` 再 `claw_profile_stop()/free()`，避免完成通知投递到已释放 profile。
+- `/start` 时需先启用想开放的工具组；目前实际只启用了 `Filemanager`、`Scheduler` 与 `Background`（System/WiFi/Settings 已注册但未在 profile 中启用）。
+- Telegram bot token / 注册口令默认取 Kconfig，运行期以 NVS（`tgcfg` 命名空间）优先，用串口 `bot token <token>` / `bot password <pass>` 修改，无需重新编译。
 - 时区硬编码为 `Europe/Warsaw`。
 - OTA 默认只走 HTTPS；局域网 HTTP/IP 直连需开启 `CONFIG_CLAWBOT_OTA_ALLOW_HTTP`。服务器下发的 `.bin` 必须来自当前工程 `cccesp`（`project_name` 校验），且有 `otadata`/`ota_0`/`ota_1` 分区表；`build/cccesp.bin` 才是有效产物。
-- 设备端 `s_ota_busy` 为非原子 `volatile bool`，目前只由 UART0 命令调用；多入口触发时需加锁；HTTP OTA 无传输安全，仅限可信局域网。
+- OTA 忙标志 `s_ota_busy` 已用 `portMUX_TYPE` 临界区保护，命令行与 `bg_ota` 共用同一互斥；HTTP OTA 无传输安全，仅限可信局域网。

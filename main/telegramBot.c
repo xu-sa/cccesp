@@ -11,6 +11,7 @@
 #include "esp_log.h"
 #include "esp_http_client.h"
 #include "esp_crt_bundle.h"
+#include "nvs.h"
 #include "cJSON.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -18,6 +19,7 @@
 
 #include <ccoreAPI.h>
 #include "scheduler.h"
+#include "background.h"
 
 /* ------------------------------------------------------------------ */
 /* 配置                                                               */
@@ -45,12 +47,119 @@
 #define TG_HTTP_TIMEOUT_MS    30000   /* HTTP 超时（毫秒），须大于长轮询超时 */
 #define TG_TASK_STACK         8192
 
+/* 运行时凭证存 NVS 命名空间 "tgcfg"（优先于上面 Kconfig 默认值）。
+ * 串口命令：`bot token <token>` / `bot password <pass>` 设置，`bot token` / `bot password` 查看。 */
+#define TG_CFG_NS          "tgcfg"
+#define TG_CFG_KEY_TOKEN   "bot_token"
+#define TG_CFG_KEY_PASS    "reg_pass"
+#define TG_TOKEN_MAX       128
+#define TG_PASS_MAX        64
+
+static char g_bot_token[TG_TOKEN_MAX] = TELEGRAM_BOT_TOKEN;
+static char g_reg_token[TG_PASS_MAX]  = ClawBotToken;
+static portMUX_TYPE tg_cfg_mux = portMUX_INITIALIZER_UNLOCKED;
+static volatile int g_tg_offset_reset = 0;
+
 /* 文件系统布局：/claw/<chat_id>/<ProfileID>/，目前每用户一个 profile */
 #define TG_ROOT_BASE   "/claw"
 #define TG_PROFILE_ID  1
 #define TG_PATH_MAX    256     /* 递归删除时拼接路径的缓冲区大小 */
 
 static const char* TAG = "telegramBot";
+
+/* ------------------------------------------------------------------ */
+/* 凭证配置：NVS 持久化（命名空间 "tgcfg"）                            */
+/* ------------------------------------------------------------------ */
+
+static int tg_cred_valid(const char* s) {
+    if (!s || !s[0]) return 0;
+    for (const char* p = s; *p; p++) {
+        if (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') return 0;
+    }
+    return 1;
+}
+
+static void tg_cfg_store(char* dst, size_t cap, const char* src) {
+    size_t n = strlen(src);
+    if (n >= cap) n = cap - 1;
+    portENTER_CRITICAL(&tg_cfg_mux);
+    memcpy(dst, src, n);
+    dst[n] = '\0';
+    portEXIT_CRITICAL(&tg_cfg_mux);
+}
+
+static void tg_cfg_copy(const char* src, char* dst, size_t cap) {
+    if (!dst || cap == 0) return;
+    portENTER_CRITICAL(&tg_cfg_mux);
+    size_t i = 0;
+    for (; i + 1 < cap && src[i]; i++) dst[i] = src[i];
+    dst[i] = '\0';
+    portEXIT_CRITICAL(&tg_cfg_mux);
+}
+
+static esp_err_t tg_cfg_save(const char* key, const char* val) {
+    nvs_handle_t h;
+    esp_err_t e = nvs_open(TG_CFG_NS, NVS_READWRITE, &h);
+    if (e != ESP_OK) return e;
+    e = nvs_set_str(h, key, val);
+    if (e == ESP_OK) e = nvs_commit(h);
+    nvs_close(h);
+    return e;
+}
+
+/* 从 NVS 加载凭证；没有记录时保留 Kconfig 默认值。 */
+static void tg_config_load(void) {
+    nvs_handle_t h;
+    if (nvs_open(TG_CFG_NS, NVS_READONLY, &h) != ESP_OK) return;
+
+    char buf[TG_TOKEN_MAX];
+    size_t len = sizeof(buf);
+    if (nvs_get_str(h, TG_CFG_KEY_TOKEN, buf, &len) == ESP_OK && buf[0])
+        tg_cfg_store(g_bot_token, sizeof(g_bot_token), buf);
+
+    char pbuf[TG_PASS_MAX];
+    len = sizeof(pbuf);
+    if (nvs_get_str(h, TG_CFG_KEY_PASS, pbuf, &len) == ESP_OK && pbuf[0])
+        tg_cfg_store(g_reg_token, sizeof(g_reg_token), pbuf);
+
+    nvs_close(h);
+}
+
+esp_err_t telegrambot_set_token(const char* token) {
+    if (!tg_cred_valid(token)) return ESP_ERR_INVALID_ARG;
+    if (strlen(token) >= TG_TOKEN_MAX) return ESP_ERR_INVALID_SIZE;
+    esp_err_t e = tg_cfg_save(TG_CFG_KEY_TOKEN, token);
+    if (e != ESP_OK) return e;
+    tg_cfg_store(g_bot_token, sizeof(g_bot_token), token);
+    /* 换 token 后旧 offset 可能跳过新 bot 的更新，下一轮 getUpdates 置 0。 */
+    portENTER_CRITICAL(&tg_cfg_mux);
+    g_tg_offset_reset = 1;
+    portEXIT_CRITICAL(&tg_cfg_mux);
+    ESP_LOGI(TAG, "telegram token updated (NVS)");
+    return ESP_OK;
+}
+
+esp_err_t telegrambot_set_password(const char* password) {
+    if (!tg_cred_valid(password)) return ESP_ERR_INVALID_ARG;
+    if (strlen(password) >= TG_PASS_MAX) return ESP_ERR_INVALID_SIZE;
+    esp_err_t e = tg_cfg_save(TG_CFG_KEY_PASS, password);
+    if (e != ESP_OK) return e;
+    tg_cfg_store(g_reg_token, sizeof(g_reg_token), password);
+    ESP_LOGI(TAG, "registration password updated (NVS)");
+    return ESP_OK;
+}
+
+int telegrambot_copy_token(char* out, size_t out_size) {
+    if (!out || out_size == 0) return 0;
+    tg_cfg_copy(g_bot_token, out, out_size);
+    return out[0] != '\0';
+}
+
+int telegrambot_copy_password(char* out, size_t out_size) {
+    if (!out || out_size == 0) return 0;
+    tg_cfg_copy(g_reg_token, out, out_size);
+    return out[0] != '\0';
+}
 
 /* 内置默认 profile 模板（api 需用 /profile set api <key> 配置） */
 static const claw_profile s_template = {
@@ -225,6 +334,7 @@ static char command_start(tg_user* user) {
     // claw_profile_enable_toolkit(p, "WiFi");
     // claw_profile_enable_toolkit(p, "Settings");
     claw_profile_enable_toolkit(p, "Scheduler");
+    // claw_profile_enable_toolkit(p, "Background");
     claw_profile_run(p, NULL, ClawShared);
     {
         claw_event evt={0};
@@ -244,16 +354,20 @@ static char command_start(tg_user* user) {
 
 static char command_stop(tg_user* user) {
     if (!user || !user->profile) return TG_R_NOTFOUND;
-    scheduler_clear(user->profile);   /* 先清任务，避免悬空 profile 指针 */
-    claw_profile_stop(user->profile);
-    free(user->profile);
-    user->profile = NULL;
+    claw_profile* pf = user->profile;
+    scheduler_clear(pf);   /* 先清任务，避免悬空 profile 指针 */
+    background_clear(pf);
+    user->profile = NULL;  /* 先解除映射，后台完成通知不会再投递到即将销毁的 profile */
+    claw_profile_stop(pf);
+    free(pf);
     ESP_LOGI(TAG, "profile for chat %s stopped", user->chatID);
     return TG_R_OK;
 }
 
 static char command_new(const char* token, int64_t chatID) {
-    if (!token || strcmp(token, ClawBotToken) != 0) return TG_R_BADTOKEN;
+    char expected[TG_PASS_MAX];
+    telegrambot_copy_password(expected, sizeof(expected));
+    if (!token || !expected[0] || strcmp(token, expected) != 0) return TG_R_BADTOKEN;
     if (find_user(chatID)) return TG_R_EXISTS;
 
     /* 落盘用户记录目录，重启后可被扫描到 */
@@ -273,7 +387,9 @@ static char command_new(const char* token, int64_t chatID) {
 }
 
 static char command_delete(const char* token, int64_t chatID) {
-    if (!token || strcmp(token, ClawBotToken) != 0) return TG_R_BADTOKEN;
+    char expected[TG_PASS_MAX];
+    telegrambot_copy_password(expected, sizeof(expected));
+    if (!token || !expected[0] || strcmp(token, expected) != 0) return TG_R_BADTOKEN;
 
     tg_users_lock();
     tg_user** pp = &TG_Users;
@@ -286,8 +402,10 @@ static char command_delete(const char* token, int64_t chatID) {
 
     if (u->profile) {                    /* 先停 profile，再释放节点 */
         scheduler_clear(u->profile);     /* 清任务，避免悬空 profile 指针 */
+        background_clear(u->profile);
         claw_profile_stop(u->profile);
         free(u->profile);
+        u->profile = NULL;
     }
 
     char dir[64];
@@ -381,8 +499,10 @@ static int tg_send_message(int64_t chat_id, const char* text) {
     cJSON_Delete(root);
     if (!body) return -1;
 
+    char tok[TG_TOKEN_MAX];
+    telegrambot_copy_token(tok, sizeof(tok));
     snprintf(g_url2, sizeof(g_url2), "https://" TG_API_HOST "/bot%s/sendMessage",
-             TELEGRAM_BOT_TOKEN);
+             tok);
 
     int code = -1;
     char* resp = tg_http_request(g_url2, HTTP_METHOD_POST, body, &code);
@@ -409,8 +529,10 @@ static void tg_response(void* Whom, unsigned int ID, char* output) {
     if (!user || !output || !output[0]) return;
 
     tg_response_lock();
+    char tok[TG_TOKEN_MAX];
+    telegrambot_copy_token(tok, sizeof(tok));
     snprintf(g_url2, sizeof(g_url2), "https://" TG_API_HOST "/bot%s/sendMessage",
-             TELEGRAM_BOT_TOKEN);
+             tok);
 
     int code = -1;
     char* resp = NULL;
@@ -444,7 +566,7 @@ void telegrambot_trigger(void* pf_, const char* text) {
     claw_profile* pf = (claw_profile*)pf_;
     if (!pf || !text || !text[0]) return;
     tg_user* user = find_user_by_profile(pf);
-    if (!user) return;
+    if (!user || user->profile != pf) return;
 
     claw_event evt = {0};
     evt.type            = claw_event_UserRound;
@@ -460,10 +582,18 @@ static void telegramBot_main(void* arg) {
     int64_t offset = 0;
 
     while (RUN) {
- 
+        if (g_tg_offset_reset) {
+            portENTER_CRITICAL(&tg_cfg_mux);
+            offset = 0;
+            g_tg_offset_reset = 0;
+            portEXIT_CRITICAL(&tg_cfg_mux);
+        }
+
+        char tok[TG_TOKEN_MAX];
+        telegrambot_copy_token(tok, sizeof(tok));
         snprintf(g_url, sizeof(g_url),
                  "https://" TG_API_HOST "/bot%s/getUpdates?timeout=%d&offset=%" PRId64,
-                 TELEGRAM_BOT_TOKEN, TG_POLL_TIMEOUT_SEC, offset);
+                 tok, TG_POLL_TIMEOUT_SEC, offset);
 
         int code = -1;
         char* body = tg_http_request(g_url, HTTP_METHOD_GET, NULL, &code);
@@ -611,6 +741,7 @@ clean:
     while (u) {
         tg_user* n = u->next;
         if (u->profile) {
+            background_clear(u->profile);
             claw_profile_stop(u->profile);
             free(u->profile);
         }
@@ -628,8 +759,17 @@ clean:
 unsigned char telegrambot_start(void) {
     if (RUN || BotLoop_t) return 0;
 
-    if (strcmp(ClawBotToken, "DEFAULT-TOKEN") == 0) {
-        ESP_LOGW(TAG, "ClawBotToken is not set");
+    tg_config_load();
+
+    char tok[TG_TOKEN_MAX];
+    if (!telegrambot_copy_token(tok, sizeof(tok)) ||
+        strcmp(tok, "123456") == 0 || strcmp(tok, "DEFAULT-TOKEN") == 0) {
+        ESP_LOGW(TAG, "Telegram bot token not set (serial: bot token <token>)");
+    }
+    char pass[TG_PASS_MAX];
+    if (!telegrambot_copy_password(pass, sizeof(pass)) ||
+        strcmp(pass, "123456642") == 0) {
+        ESP_LOGW(TAG, "registration password is default (serial: bot password <pass>)");
     }
 
     tg_load_users();

@@ -3,7 +3,7 @@ idf_component_register(
     SRCS "main.c" "commandline.c" "telegramBot.c" "ota.c"
          "./toolkits/system.c" "./toolkits/file.c"
          "./toolkits/wifi.c" "./toolkits/settings.c"
-         "./toolkits/scheduler.c"
+         "./toolkits/scheduler.c" "./toolkits/background.c"
          "./driver/periph_init.c"
          "./driver/bus_i2c.c" "./driver/bus_spi.c" "./driver/bus_uart.c"
          "./driver/pwm.c"

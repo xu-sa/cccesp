@@ -18,10 +18,13 @@
 #include "wifi.h"
 #include "settings.h"
 #include "scheduler.h"
+#include "background.h"
 #include "periph_init.h"
 
 
 void app_main(void) {
+    esp_log_level_set("esp-x509-crt-bundle", ESP_LOG_WARN);
+
     ESP_ERROR_CHECK(esp_event_loop_create_default());//default event loop: required by wifi/netif handlers    
     {//init filesystem
         esp_vfs_littlefs_conf_t conf = {
@@ -70,7 +73,7 @@ void app_main(void) {
         ESP_ERROR_CHECK(uart_set_pin(TERM_UART, TERM_TX_PIN, TERM_RX_PIN,UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
     }
 
-    ESP_ERROR_CHECK(periph_init());
+    // ESP_ERROR_CHECK(periph_init());
 
     wifi_sta_auto();
 
@@ -79,7 +82,9 @@ void app_main(void) {
     toolkit_wifi_register();
     toolkit_settings_register();
     toolkit_scheduler_register();
-    scheduler_set_trigger(telegrambot_trigger);    
+    scheduler_set_trigger(telegrambot_trigger);
+    // toolkit_background_register();
+    // background_set_trigger(telegrambot_trigger);
 
     telegrambot_start();
     terminal_loop();

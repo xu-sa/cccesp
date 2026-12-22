@@ -7,6 +7,7 @@
 #include "esp_chip_info.h"
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
+#include "esp_err.h"
 #include "driver/uart.h"
 #include "ota.h"
 
@@ -66,6 +67,8 @@ static void cmd_help(int argc, char **argv)
         "  reboot                              reboot\r\n"
         "  wifi ap | sta [<ssid> <pass>] | off WiFi mode\r\n"
         "  bot start | stop                    manage Telegram bot\r\n"
+        "  bot token [<token>]                 show/set Telegram Bot Token (NVS)\r\n"
+        "  bot password [<pass>]               show/set registration password (NVS)\r\n"
         "  ota <https-firmware-url>            OTA upgrade over WiFi\r\n");
 }
 
@@ -151,7 +154,11 @@ static void cmd_wifi(int argc,char **argv)
 static void cmd_bot(int argc,char **argv)
 {
     if(argc<=1){
-        term_write("Usage: bot start | bot stop\r\n");
+        term_write(
+            "Usage:\r\n"
+            "  bot start | stop\r\n"
+            "  bot token [<token>]     show/set Telegram Bot Token (saved in NVS)\r\n"
+            "  bot password [<pass>]   show/set registration password (saved in NVS)\r\n");
         return;
     }
     if(!strcmp(argv[1],"start")){
@@ -161,9 +168,30 @@ static void cmd_bot(int argc,char **argv)
     if(!strcmp(argv[1],"stop")){
         telegrambot_stop();
         term_write("Bot stopping...\r\n");
-    }
-    else 
-    term_write("Unknown option. Usage: bot start | bot stop\r\n");
+    }else
+    if(!strcmp(argv[1],"token")){
+        if(argc>=3){
+            esp_err_t e = telegrambot_set_token(argv[2]);
+            if(e==ESP_OK) term_write("Telegram token saved to NVS\r\n");
+            else term_printf("Failed to save token: %s\r\n",esp_err_to_name(e));
+        }else{
+            char tok[128];
+            telegrambot_copy_token(tok,sizeof(tok));
+            term_printf("Telegram token: %s\r\n",tok[0]?tok:"(not set)");
+        }
+    }else
+    if(!strcmp(argv[1],"password")||!strcmp(argv[1],"pass")){
+        if(argc>=3){
+            esp_err_t e = telegrambot_set_password(argv[2]);
+            if(e==ESP_OK) term_write("Registration password saved to NVS\r\n");
+            else term_printf("Failed to save password: %s\r\n",esp_err_to_name(e));
+        }else{
+            char pass[64];
+            telegrambot_copy_password(pass,sizeof(pass));
+            term_printf("Registration password: %s\r\n",pass[0]?pass:"(not set)");
+        }
+    }else
+    term_write("Unknown option. Usage: bot start | stop | token [<token>] | password [<pass>]\r\n");
 }
 
 static const cmd_t g_cmds[] = {

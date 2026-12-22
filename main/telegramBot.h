@@ -2,6 +2,8 @@
 #define TELEGRAMBOT_H
 
 #include <stdint.h>
+#include <stddef.h>
+#include "esp_err.h"
 
 /* 启动 Telegram 机器人（多用户）。返回 1 成功，0 失败（已在运行等）。 */
 unsigned char telegrambot_start(void);
@@ -11,5 +13,15 @@ void telegrambot_stop(void);
 
 /* scheduler 到期触发：把任务文本作为 SystemRound 投递给对应 profile 的 LLM */
 void telegrambot_trigger(void* pf, const char* text);
+
+/* 运行时配置（持久化在 NVS 命名空间 "tgcfg"）：启动时加载，未设置时回退到
+ * Kconfig 默认值（CONFIG_TELEGRAM_BOT_TOKEN / CONFIG_CLAWBOT_REGISTER_TOKEN）。
+ * 空串、含空白字符返回 ESP_ERR_INVALID_ARG；超长返回 ESP_ERR_INVALID_SIZE。 */
+esp_err_t telegrambot_set_token(const char* token);
+esp_err_t telegrambot_set_password(const char* password);
+
+/* 线程安全地把当前 token / 注册口令复制到 out；返回 1 表示非空，0 表示空。 */
+int telegrambot_copy_token(char* out, size_t out_size);
+int telegrambot_copy_password(char* out, size_t out_size);
 
 #endif

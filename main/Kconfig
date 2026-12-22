@@ -4,13 +4,19 @@ menu "ClawBot Configuration"
         string "Telegram bot token"
         default "123456"
         help
-            Telegram Bot token acquired from @BotFather 
-            
+            Telegram Bot token acquired from @BotFather.
+            Used as the default when no token is stored in NVS. At runtime
+            the token can be changed from the serial terminal with
+            `bot token <token>` (persisted in NVS namespace "tgcfg").
+
     config CLAWBOT_REGISTER_TOKEN
         string "ClawBot registration token"
         default "123456642"
         help
-            Login token used in "/new <token>" .
+            Login token used in "/new <token>" and "/delete <token>".
+            Used as the default when no password is stored in NVS. At runtime
+            it can be changed from the serial terminal with
+            `bot password <pass>` (persisted in NVS namespace "tgcfg").
             
     config CLAWBOT_TIMEZONE
         string "Timezone (POSIX TZ string)"

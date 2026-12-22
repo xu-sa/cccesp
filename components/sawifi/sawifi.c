@@ -48,7 +48,7 @@ void handle_wifi_ip_event(void* arg, esp_event_base_t event_base, int32_t event_
                 ESP_LOGI(TAG,"a station tried to connect with wrong password ");
                 break;
             default:
-            ESP_LOGI(TAG,"one WiFi event was Submitted.");
+            // ESP_LOGI(TAG,"one WiFi event was Submitted.");
             break;
         }
     } else if (event_base == IP_EVENT) {
