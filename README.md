@@ -14,7 +14,9 @@
   - WiFi —— 状态查询与 AP 扫描
   - Settings —— 基于 NVS 的键值持久化
   - Scheduler —— 定时任务（一次性）
-- **UART0 命令行**：`help / echo / info / uptime / heap / reboot / wifi / bot` 等命令。
+- **WiFi OTA 升级**：基于 ESP-IDF `esp_https_ota`，通过 UART0 命令 `ota <url>` 下载固件并写入备用 OTA 分区；默认只允许 HTTPS，也可选开启 HTTP/IP 直连用于局域网测试。
+- **固件服务器**：`script/ota_server.py` 提供简单的上位机 HTTP 固件托管、上传与清单服务。
+- **UART0 命令行**：`help / echo / info / uptime / heap / clear / reboot / wifi / bot / ota` 等命令。
 - **外设驱动**：I2C / SPI / UART / ADC / LEDC，含 GPIO、电机（舵机/直流/步进）、传感器（BH1750 / BME280 / HC-SR04）、OLED（SSD1306）。
 
 ## Menuconfig 配置项
@@ -26,8 +28,37 @@
 | Telegram bot token | Bot token（对应源码 `TELEGRAM_BOT_TOKEN`） |
 | ClawBot registration token | `/new <token>` 注册口令（对应 `ClawBotToken`） |
 | Timezone (POSIX TZ string) | 启动时 `setenv("TZ", ...)` 的时区，默认 `Europe/Warsaw` |
+| Allow plain HTTP OTA downloads | 允许 `ota http://...`（仅建议局域网/测试用，会自动打开 `CONFIG_ESP_HTTPS_OTA_ALLOW_HTTP`；默认关闭） |
 
 其余（目标芯片、Flash/分区表、PSRAM 等）使用 ESP-IDF 标准配置项。
+
+## OTA 固件升级
+
+- 分区表 `partitions16MB.csv` 已包含 `otadata`、`ota_0`（4M）、`ota_1`（4M），`sdkconfig` 使用自定义分区表；当前固件约 1.15 MB，OTA 分区余量充足。
+- 设备端实现在 `main/ota.c` / `main/ota.h`，使用 `esp_https_ota`：后台任务下载 → 校验镜像/项目名 → 写入当前未运行的 OTA 分区 → 切换启动分区并 `esp_restart()`。
+- 串口触发：
+  ```text
+  ClawBot> wifi sta <ssid> <pass>      # 或使用已保存的 NVS WiFi 配置：wifi sta
+  ClawBot> ota https://example.com/firmware/cccesp.bin
+  ```
+- 局域网 HTTP/IP 直连：开启 menuconfig 中的 `Allow plain HTTP OTA downloads`（`CONFIG_CLAWBOT_OTA_ALLOW_HTTP=y`），然后可执行：
+  ```text
+  ClawBot> ota http://192.168.1.100:8000/firmware/cccesp.bin
+  ```
+- 构建产物为 `build/cccesp.bin`（工程名 `cccesp`，版本在根 `CMakeLists.txt` 中设为 `1.0.0`）。OTA 会校验镜像里的 `project_name`，上传其他工程名（例如旧的 `build/ESPClaw1.bin`）会被拒绝。
+- 回滚项 `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` 当前未开启；如启用，新固件启动后需调用 `esp_ota_mark_app_valid_cancel_rollback()` 确认固件有效。首次烧录仍需通过串口写入 bootloader、分区表和 `otadata`，后续 OTA 只更新 app 分区，`storage`/NVS 数据保留。
+
+### 上位机固件服务器
+
+`script/ota_server.py` 是基于 Python 标准库的简单 HTTP 固件服务器（无需第三方依赖）：
+
+```bash
+source script/.venv/bin/activate
+python script/ota_server.py          # 默认 0.0.0.0:8000，固件目录 script/firmware/
+cp build/cccesp.bin script/firmware/cccesp.bin
+```
+
+接口包括 `/`（列表页）、`/api/firmwares`、`/latest.json`、`/firmware/<name>.bin` 以及 `PUT /api/upload/<name>.bin`。更详细用法见 [script/README.md](script/README.md)。脚本虚拟环境 `script/.venv/`、固件目录 `script/firmware/` 已加入 `.gitignore`。当前设备端 `ota` 命令只接收直链 URL，尚未接入 `/latest.json` 自动版本检查。
 
 ## 外设驱动配置与开发状态
 
@@ -49,8 +80,8 @@
 先下载 [ClawCoreC](https://github.com/xu-sa/ClawCoreC)，将其 `src/` 和 `include/` 复制到 `components/Clawcore/`，然后：
 
 ```bash
-idf.py menuconfig   # 可选，配置 Bot token、时区等
-idf.py build
+idf.py menuconfig   # 可选，配置 Bot token、时区、HTTP OTA 等
+idf.py build        # 产物：build/cccesp.bin
 idf.py -p PORT flash
 ```
 

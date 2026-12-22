@@ -4,8 +4,8 @@ ESP32-S3（ESP-IDF 5.5.2，目标 `esp32s3`）上的 LLM Agent 固件：通过 T
 
 ## 构建与结构
 
-- 根 `CMakeLists.txt`：标准 ESP-IDF 工程 `ESPClaw1`。
-- `partitions16MB.csv`：16MB 分区表，关键分区为 `storage`（LittleFS，挂载到 `/claw`）。
+- 根 `CMakeLists.txt`：标准 ESP-IDF 工程，工程名 `cccesp`、版本 `1.0.0`，构建产物为 `build/cccesp.bin`（`build/ESPClaw1.bin` 是历史遗留文件，不要用于 OTA/发布）。
+- `partitions16MB.csv`：16MB 分区表，包含 `otadata`、`ota_0`/`ota_1`（各 4M）、`storage`（LittleFS，挂载到 `/claw`）等；`sdkconfig` 使用该自定义分区表，`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` 未开启。
 - `main/idf_component.yml`：依赖本地组件 `components/Clawcore`（ClawCore LLM/工具/事件框架）、`components/sawifi`（WiFi STA/AP 封装）、`joltwallet/littlefs`。
 - `managed_components/` 是组件管理器产物，不要手改。
 - `sdkconfig`：已生成配置（注意其中包含 Telegram token 等宏定义）。
@@ -26,8 +26,15 @@ ESP32-S3（ESP-IDF 5.5.2，目标 `esp32s3`）上的 LLM Agent 固件：通过 T
 
 ### commandline.c / commandline.h — UART0 命令行
 基于轮询的简单行编辑器（支持退格、Ctrl+C、回车），命令表 `g_cmds`：
-`help / echo / info / uptime / heap / clear / reboot / wifi <ap|sta [ssid pass]|off> / bot <start|stop>`。
-输出直接用 `uart_write_bytes` 写 UART0，提示符 `ClawBot> `。
+`help / echo / info / uptime / heap / clear / reboot / wifi <ap|sta [ssid pass]|off> / bot <start|stop> / ota <url>`。
+输出直接用 `uart_write_bytes` 写 UART0，提示符 `ClawBot> `。`ota` 命令会调用 `ota_start_url()` 创建后台任务，不阻塞终端；URL 默认只接受 `https://`，开启 `CONFIG_CLAWBOT_OTA_ALLOW_HTTP` 后才接受 `http://`。
+
+### ota.c / ota.h — WiFi OTA
+- `ota_url_allowed()`：始终允许 `https://`；仅当 `CONFIG_CLAWBOT_OTA_ALLOW_HTTP`（`main/Kconfig`，默认关闭，并 `select ESP_HTTPS_OTA_ALLOW_HTTP`）时允许 `http://`，因此支持局域网 IP 直连（如 `http://192.168.1.100:8000/cccesp.bin`）。
+- `ota_start_url()`：校验 URL，`s_ota_busy` 防并发；`strdup` URL 后创建 `ota` 任务（栈 8KB、优先级 5）。
+- 任务流程：检查 `WIFI_STA_DEF` 已拿到 IP → 配置 `esp_http_client_config_t`（15s 超时、keepalive、4K/512 缓冲；只有 `https://` 设置 `crt_bundle_attach`）→ `esp_https_ota_begin` → `esp_https_ota_get_img_desc` 并比较 `project_name`（必须为当前工程 `cccesp`）→ `esp_https_ota_perform` 循环并按 10% 打印进度 → 检查完整接收 → `esp_https_ota_finish` 切换启动分区 → `esp_restart()`。失败路径调用 `esp_https_ota_abort`（`finish` 之后不再 `abort`）。
+- 注意：`finish` 成功后 300ms 重启；OTA 只更新 app 分区，`storage`/NVS 保留。首次烧录仍需串口写入 bootloader/分区表/`otadata`。回滚未开启；若后续启用 `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`，需在 `main.c` 启动自检通过后调用 `esp_ota_mark_app_valid_cancel_rollback()`。
+- 目前仅命令行触发，未注册为 ClawCore 工具组；如开放给 Telegram/LLM，需增加 URL 白名单/锁。
 
 ### telegramBot.c / telegramBot.h — Telegram Bot（多用户）
 - 常量：`TELEGRAM_BOT_TOKEN`（当前硬编码在源码里）、`ClawBotToken`（注册口令，默认 `123456642`）、`TG_API_HOST=api.telegram.org`，长轮询 `getUpdates` 超时 25s，HTTP 超时 30s，任务栈 8KB。
@@ -84,6 +91,17 @@ ClawCore 把 JSON 参数解析为 `claw_toolparameter[]`（字符串在 `valuest
   - `display/ssd1306.c` + `font6x12.c`
 - 约定：驱动不创建后台任务、不分配大块堆内存；`ssd1306_t` 内含 1KB 帧缓冲，需由调用方静态/全局持有；DHT/DS18B20 等微秒级时序传感器暂未加入；外设 UART 只用 UART1/2，UART0 留给终端。
 
+## main/Kconfig — 应用配置项
+
+除 Telegram token、注册口令、时区外，新增 `CONFIG_CLAWBOT_OTA_ALLOW_HTTP`（"Allow plain HTTP OTA downloads"，默认 `n`）：启用后 `select ESP_HTTPS_OTA_ALLOW_HTTP`，允许 `ota http://...`，仅用于可信局域网/测试；正式使用保持关闭走 HTTPS。
+
+## script/ — 上位机固件服务器
+
+- `script/ota_server.py`：仅用 Python 标准库的 `ThreadingHTTPServer`，默认监听 `0.0.0.0:8000`，固件目录默认 `script/firmware/`（`--dir` 可改），`--token` 可为上传附加 `X-Upload-Token` 校验。
+- 接口：`GET /`（固件列表页）、`GET /api/firmwares`、`GET /latest.json`（最新固件 project/version/size/sha256/url）、`GET /firmware/<name>.bin`、`PUT|POST /api/upload/<name>.bin`（原始二进制 body）。上传会校验 ESP app image magic + app desc magic，并解析 `project`/`version`/`idf_version`；拒绝路径穿越和非法文件名。
+- `script/.venv/` 已创建并加入根 `.gitignore`（同时忽略 `__pycache__/`、`*.pyc`、`script/firmware/`）。`script/README.md` 有启动/上传/设备端命令说明。
+- 当前设备端 `ota` 只接受直链 URL，尚未接入 `/latest.json` 自动版本检查。
+
 ## 关键约定与坑
 
 - 每个工具执行前先 `claw_tool_out_clear()`；追加用 `claw_tool_cat()`，不要依赖栈上大数组。
@@ -93,3 +111,5 @@ ClawCore 把 JSON 参数解析为 `claw_toolparameter[]`（字符串在 `valuest
 - `/start` 时需先启用想开放的工具组；目前实际只启用了 `Filemanager` 与 `Scheduler`（System/WiFi/Settings 已注册但未在 profile 中启用）。
 - Telegram bot token 硬编码在 `telegramBot.c`，建议通过 `-D` 或 sdkconfig/环境注入。
 - 时区硬编码为 `Europe/Warsaw`。
+- OTA 默认只走 HTTPS；局域网 HTTP/IP 直连需开启 `CONFIG_CLAWBOT_OTA_ALLOW_HTTP`。服务器下发的 `.bin` 必须来自当前工程 `cccesp`（`project_name` 校验），且有 `otadata`/`ota_0`/`ota_1` 分区表；`build/cccesp.bin` 才是有效产物。
+- 设备端 `s_ota_busy` 为非原子 `volatile bool`，目前只由 UART0 命令调用；多入口触发时需加锁；HTTP OTA 无传输安全，仅限可信局域网。
