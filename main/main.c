@@ -1,4 +1,5 @@
 
+#include "sdkconfig.h"
 #include "driver/uart.h"
 #include "esp_event.h"
 #include "nvs_flash.h"
@@ -43,7 +44,7 @@ void app_main(void) {
     wifi_init_driver();
     
     {//init NTP
-        setenv("TZ", "Europe/Warsaw", 1);
+        setenv("TZ", CONFIG_CLAWBOT_TIMEZONE, 1);
         tzset();
 
         esp_sntp_config_t config = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");

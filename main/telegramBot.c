@@ -22,12 +22,22 @@
 /* ------------------------------------------------------------------ */
 /* 配置                                                               */
 /* ------------------------------------------------------------------ */
+#include "sdkconfig.h"
+
 #ifndef TELEGRAM_BOT_TOKEN
+#ifdef CONFIG_TELEGRAM_BOT_TOKEN
+#define TELEGRAM_BOT_TOKEN CONFIG_TELEGRAM_BOT_TOKEN
+#else
 #define TELEGRAM_BOT_TOKEN "123456"
+#endif
 #endif
 
 #ifndef ClawBotToken
+#ifdef CONFIG_CLAWBOT_REGISTER_TOKEN
+#define ClawBotToken CONFIG_CLAWBOT_REGISTER_TOKEN
+#else
 #define ClawBotToken "123456642"
+#endif
 #endif
 
 #define TG_API_HOST           "api.telegram.org"
