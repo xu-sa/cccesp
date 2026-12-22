@@ -1,0 +1,37 @@
+dependencies:
+  Clawcore:
+    dependencies:
+    - name: idf
+      version: '>=5.0'
+    source:
+      path: /home/syllex23/Workspace/VSCODE/ESPclaw1/components/Clawcore
+      type: local
+    version: '*'
+  idf:
+    source:
+      type: idf
+    version: 5.5.2
+  joltwallet/littlefs:
+    component_hash: f633efcd615b58206ec1b131591f7fc5b212716603ebc24697900aab71e9d3bd
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.23.3
+  sawifi:
+    dependencies: []
+    source:
+      path: /home/syllex23/Workspace/VSCODE/ESPclaw1/components/sawifi
+      type: local
+    version: '*'
+direct_dependencies:
+- Clawcore
+- idf
+- joltwallet/littlefs
+- sawifi
+manifest_hash: b78ca7236617f8c83c72e7e9a350c492ad0f6efe3c5274f81dfd14c7c4a3aacd
+target: esp32s3
+version: 2.0.0
