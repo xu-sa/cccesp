@@ -74,9 +74,9 @@ ClawCore 把 JSON 参数解析为 `claw_toolparameter[]`（字符串在 `valuest
 
 ### toolkits/scheduler.c — "Scheduler" 工具组
 - `toolkit_scheduler_register()` 启动后台任务 `sched`（栈 4KB，优先级 5，每 10 秒 tick 一次）。
-- 全局静态任务表 `s_tasks[32]`，每项 `{profile, interval, task[128], active}`，用互斥锁保护；一次性任务，interval 每 tick 递减，<=0 时置 inactive 并调用注入的 `s_trigger(pf, text)`。
+- 全局静态任务表 `s_tasks[32]`，每项 `{profile, interval, period, task[512], active}`，用互斥锁保护。`interval` 每 tick 递减，<=0 时触发并调用注入的 `s_trigger(pf, text)`；`period <= 0` 为单次延时任务（触发后置 inactive），`period > 0` 为循环任务（触发后 `interval` 重置为 `period`，直到 `sched_cancel` 或 `scheduler_clear`）。周期精度为 `SCHED_TICK_SEC`（10 秒），小于 10 秒的 period 会被提升到 10 秒；循环任务可省略 `delay_seconds`，此时首次触发延时等于 `period`。
 - 触发回调由 telegramBot 注入（`telegrambot_trigger`），scheduler 本身不依赖 bot。
-- 工具：`sched_add(delay_seconds, task)`、`sched_list`（按 profile 过滤、编号）、`sched_cancel(index)`、`sched_load`（从 `workspace/scheduler.json` 读取 `{tasks:[{delay_seconds,task}]}`，去重、超量跳过）。
+- 工具：`sched_add(delay_seconds, period_seconds, task)`（`period_seconds` 可选，>0 即循环任务，兼容 `period` 字段名）、`sched_list`（按 profile 过滤、编号，循环任务显示 `[every P s, next in N s]`）、`sched_cancel(index)`、`sched_load`（从 `workspace/scheduler.json` 读取 `{tasks:[{delay_seconds,task,period}]}`，`period`/`period_seconds` 可选，>0 为循环任务；同文本且同 period 视为重复跳过，超量跳过）。
 - `scheduler_clear(pf)` 在 `/stop`、`/delete` 时清掉该 profile 的任务，避免悬空 profile 指针。
 
 ### toolkits/background.c — "Background" 工具组
