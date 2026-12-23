@@ -24,8 +24,6 @@ idf_component_register(
 target_compile_definitions(${COMPONENT_LIB} PUBLIC CLAW_ESP32)
 
 target_compile_options(${COMPONENT_LIB} PRIVATE
-    -include
-    freertos/FreeRTOS.h
     -Wno-error=char-subscripts
     -Wno-error=missing-braces
     -Wno-error=parentheses

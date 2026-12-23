@@ -57,7 +57,7 @@ ClawCore 把 JSON 参数解析为 `claw_toolparameter[]`（字符串在 `valuest
 `claw_tool_cat()` 安全追加输出，`claw_tool_out_clear()` 每次执行前清空共享输出缓冲（`ClawShared` 下 output 是复用静态缓冲，不清空会拼到上次结果后面）。
 
 ### toolkits/system.c — "System" 工具组
-工具：`get_info`（芯片/核数/IDF 版本/uptime/heap/PSRAM）、`uptime`、`heap`、`reboot`（用 300ms 的 esp_timer 延迟重启，保证工具输出先回送给 LLM）。
+工具：`get_info`（芯片/核数/IDF 版本/uptime，以及 `internal ram`/`psram` 各自的 free/largest/total 字节数；无 PSRAM 时输出 `psram: none`）、`uptime`、`heap`（同样输出 internal ram / psram 统计）、`reboot`（用 300ms 的 esp_timer 延迟重启，保证工具输出先回送给 LLM）。
 `gpio_write`/`gpio_read` 及 `SAFE_PINS` 白名单已实现但被注释掉，未启用。
 
 ### toolkits/file.c — "Filemanager" 工具组

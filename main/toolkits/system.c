@@ -29,6 +29,25 @@ static int pin_allowed(int pin)
 
 /* ------------------------------------------------------------------ */
 
+/* 按 caps 输出一行内存统计；该区域不存在（如未启用 PSRAM）时输出 "<label>: none" */
+static void claw_sys_cat_mem(char* output, unsigned int limit,
+                             const char* label, uint32_t caps)
+{
+    size_t total = heap_caps_get_total_size(caps);
+    if (total == 0) {
+        claw_tool_cat(output, limit, "%s: none\n", label);
+        return;
+    }
+    claw_tool_cat(output, limit,
+                  "%s: free %u bytes, largest %u bytes, total %u bytes\n",
+                  label,
+                  (unsigned)heap_caps_get_free_size(caps),
+                  (unsigned)heap_caps_get_largest_free_block(caps),
+                  (unsigned)total);
+}
+
+/* ------------------------------------------------------------------ */
+
 static void claw_sys_get_info(void* pf, claw_toolparameter* inputs,
                               unsigned int size, char* output, unsigned int limit)
 {
@@ -44,13 +63,9 @@ static void claw_sys_get_info(void* pf, claw_toolparameter* inputs,
     claw_tool_cat(output, limit, "idf: %s\n", esp_get_idf_version());
     claw_tool_cat(output, limit, "uptime: %lld ms\n",
                   (long long)(esp_timer_get_time() / 1000));
-    claw_tool_cat(output, limit, "free heap: %u bytes\n",
-                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT));
-    claw_tool_cat(output, limit, "largest free block: %u bytes\n",
-                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
-    unsigned psram = (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
-    if (psram)
-        claw_tool_cat(output, limit, "free psram: %u bytes\n", psram);
+    claw_sys_cat_mem(output, limit, "internal ram",
+                     MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    claw_sys_cat_mem(output, limit, "psram", MALLOC_CAP_SPIRAM);
 }
 
 static void claw_sys_uptime(void* pf, claw_toolparameter* inputs,
@@ -64,9 +79,10 @@ static void claw_sys_heap(void* pf, claw_toolparameter* inputs,
                           unsigned int size, char* output, unsigned int limit)
 {
     (void)pf; (void)inputs; (void)size;
-    snprintf(output, limit, "free: %u bytes, largest block: %u bytes",
-             (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
-             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+    claw_tool_out_clear(output, limit);
+    claw_sys_cat_mem(output, limit, "internal ram",
+                     MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    claw_sys_cat_mem(output, limit, "psram", MALLOC_CAP_SPIRAM);
 }
 
 /* 重启通过定时器延迟触发，保证工具输出先被送回给 LLM */
@@ -156,7 +172,7 @@ static void claw_sys_reboot(void* pf, claw_toolparameter* inputs,
 static const claw_tool tools[] = {
     {
         .name = "get_info",
-        .description = "Read chip model, cores, IDF version, uptime and free heap",
+        .description = "Read chip model, cores, IDF version, uptime, internal RAM and PSRAM usage",
         .parameters = "{\"type\":\"object\",\"properties\":{}}",
         .tool = claw_sys_get_info,
     },
@@ -168,7 +184,7 @@ static const claw_tool tools[] = {
     },
     {
         .name = "heap",
-        .description = "Return free heap and largest free block in bytes",
+        .description = "Return free, largest and total bytes of internal RAM and PSRAM",
         .parameters = "{\"type\":\"object\",\"properties\":{}}",
         .tool = claw_sys_heap,
     },

@@ -83,8 +83,8 @@ void app_main(void) {
     toolkit_settings_register();
     toolkit_scheduler_register();
     scheduler_set_trigger(telegrambot_trigger);
-    // toolkit_background_register();
-    // background_set_trigger(telegrambot_trigger);
+    toolkit_background_register();
+    background_set_trigger(telegrambot_trigger);
 
     telegrambot_start();
     terminal_loop();

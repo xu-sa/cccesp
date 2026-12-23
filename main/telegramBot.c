@@ -17,10 +17,10 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 
-#include <ccoreAPI.h>
+// #include <ccoreAPI.h>
+#include <ccoreUtils.h>
 #include "scheduler.h"
 #include "background.h"
-
 /* ------------------------------------------------------------------ */
 /* 配置                                                               */
 /* ------------------------------------------------------------------ */
@@ -173,23 +173,16 @@ static const claw_profile s_template = {
     .parameter.ReasoningEffort = 0,
     .parameter.top_p = 1,
     .parameter.MemoryPage = 5,
-    /* 一次完整的工具链测试会产生大量 llm+tool 消息（单个用户请求 + 多次工具调用，
-     * 每条工具调用至少 2 条消息）。原来的 10 会在一轮测试中途触发
-     * Claw_CleanUp(0x01)，把仅有的那一轮上下文整轮删空，
-     * 导致 LLM 失忆并反复调用工具（表现为卡在某个工具上）。 */
     .parameter.MaxMessage = 32,
     .ResourceOption=ClawShared
 };
 
-/* ------------------------------------------------------------------ */
-/* 用户表：chat_id -> claw_profile，单向链表                            */
-/* 链表只在 poll 任务里增删；tg_response 只读 user->chat_id（不遍历）    */
-/* ------------------------------------------------------------------ */
+ 
 typedef struct tg_user {
-    claw_profile* profile;      /* NULL 直到 /start 懒创建 */
+    claw_profile* profile;      
     int64_t       chat_id;
-    char          chatID[32];   /* chat_id 字符串形式 */
-    char          root[64];     /* "/claw/<chat_id>"，作为 profile.Root */
+    char          chatID[32];    
+    char          root[64];//profile.root
     struct tg_user* next;
 } tg_user;
 
@@ -308,14 +301,6 @@ static void tg_load_users(void) {
 
 //commands
 
-/* 为新建 profile 启用已注册到全局的工具组 */
-// static void tg_enable_toolkits(claw_profile* p) {
-//     claw_profile_enable_toolkit(p, "System");
-//     claw_profile_enable_toolkit(p, "Filemanager");
-//     claw_profile_enable_toolkit(p, "WiFi");
-//     claw_profile_enable_toolkit(p, "Settings");
-//     claw_profile_enable_toolkit(p, "Scheduler");
-// }
 
 static char command_start(tg_user* user) {
     if (!user) return TG_R_FAIL;
@@ -334,7 +319,7 @@ static char command_start(tg_user* user) {
     // claw_profile_enable_toolkit(p, "WiFi");
     // claw_profile_enable_toolkit(p, "Settings");
     claw_profile_enable_toolkit(p, "Scheduler");
-    // claw_profile_enable_toolkit(p, "Background");
+    claw_profile_enable_toolkit(p, "Background");
     claw_profile_run(p, NULL, ClawShared);
     {
         claw_event evt={0};
@@ -469,7 +454,7 @@ static char* tg_http_request(const char* url, esp_http_client_method_t method,
             if (buf.len + r + 1 > buf.cap) {
                 int ncap = buf.cap ? buf.cap : 512;
                 while (ncap < buf.len + r + 1) ncap <<= 1;
-                char* nd = realloc(buf.data, ncap);
+                char* nd = CLAW_REALLOC(buf.data, ncap);
                 if (!nd) break;
                 buf.data = nd;
                 buf.cap = ncap;
@@ -510,7 +495,7 @@ static int tg_send_message(int64_t chat_id, const char* text) {
     if (code != 200) {
         ESP_LOGW(TAG, "sendMessage -> HTTP %d: %s", code, resp ? resp : "(no body)");
     }
-    free(resp);
+    CLAW_FREE(resp);
     return code;
 }
 
@@ -550,7 +535,7 @@ static void tg_response(void* Whom, unsigned int ID, char* output) {
     if (code != 200) {
         ESP_LOGW(TAG, "sendMessage -> HTTP %d: %s", code, resp ? resp : "(no body)");
     }
-    free(resp);
+    CLAW_FREE(resp);
     tg_response_unlock();
 }
 
@@ -605,7 +590,7 @@ static void telegramBot_main(void* arg) {
         }
 
         cJSON* root = cJSON_Parse(body);
-        free(body);
+        CLAW_FREE(body);
         if (!root) {
             ESP_LOGE(TAG, "failed to parse getUpdates response");
             vTaskDelay(pdMS_TO_TICKS(1000));
