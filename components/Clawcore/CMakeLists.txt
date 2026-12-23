@@ -21,7 +21,7 @@ idf_component_register(
         mbedtls
 )
 
-target_compile_definitions(${COMPONENT_LIB} PRIVATE CLAW_ESP32)
+target_compile_definitions(${COMPONENT_LIB} PUBLIC CLAW_ESP32)
 
 target_compile_options(${COMPONENT_LIB} PRIVATE
     -include
