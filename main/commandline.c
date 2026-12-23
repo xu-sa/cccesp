@@ -8,6 +8,7 @@
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "esp_err.h"
+#include "esp_ota_ops.h"
 #include "driver/uart.h"
 #include "ota.h"
 
@@ -53,6 +54,19 @@ static void cmd_ota(int argc, char **argv)
         term_printf("OTA start failed: %s\r\n", esp_err_to_name(e));
 }
 
+static void cmd_ota_switch(int argc, char **argv)
+{
+    (void)argc; (void)argv;
+    esp_err_t e = ota_switch_boot_partition();
+    if (e == ESP_OK) {
+        const esp_partition_t *p = esp_ota_get_boot_partition();
+        term_printf("Next boot partition: %s (reboot to apply)\r\n",
+                    p ? p->label : "(unknown)");
+    } else {
+        term_printf("Switch boot partition failed: %s\r\n", esp_err_to_name(e));
+    }
+}
+
 static void cmd_help(int argc, char **argv)
 {
     (void)argc; (void)argv;
@@ -69,7 +83,8 @@ static void cmd_help(int argc, char **argv)
         "  bot start | stop                    manage Telegram bot\r\n"
         "  bot token [<token>]                 show/set Telegram Bot Token (NVS)\r\n"
         "  bot password [<pass>]               show/set registration password (NVS)\r\n"
-        "  ota <https-firmware-url>            OTA upgrade over WiFi\r\n");
+        "  ota <https-firmware-url>            OTA upgrade over WiFi\r\n"
+        "  ota_switch                          set next boot to the other OTA firmware\r\n");
 }
 
 static void cmd_echo(int argc, char **argv)
@@ -205,6 +220,7 @@ static const cmd_t g_cmds[] = {
     {"wifi","ap | sta [<ssid> <pass>] | off",cmd_wifi},
     {"bot","manage telegram bot: start/stop",cmd_bot},
     {"ota", "ota <https-url>", cmd_ota},
+    {"ota_switch", "set next boot to the other OTA firmware", cmd_ota_switch},
     {"","",NULL}
 };
 

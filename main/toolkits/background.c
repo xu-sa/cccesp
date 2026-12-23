@@ -291,7 +291,7 @@ static void claw_bg_cancel(void* pf, claw_toolparameter* inputs,
         if (n == index) {
             if (s_slots[i].job) s_slots[i].job->cancelled = 1;
             bg_unlock();
-            snprintf(output, limit, "cancellation requested for task #%d", index);
+            snprintf(output, limit, "cancellation requested for task #%d(might take a while for a new check point to reach)", index);
             return;
         }
     }

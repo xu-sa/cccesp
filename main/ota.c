@@ -71,6 +71,29 @@ bool ota_is_busy(void)
     return busy;
 }
 
+esp_err_t ota_switch_boot_partition(void)
+{
+    if (!ota_claim())
+        return ESP_ERR_INVALID_STATE;
+
+    const esp_partition_t *running = esp_ota_get_running_partition();
+    if (!running) {
+        ota_release();
+        return ESP_ERR_NOT_FOUND;
+    }
+
+    const esp_partition_t *other = esp_ota_get_next_update_partition(running);
+    if (!other || other == running) {
+        ota_release();
+        return ESP_ERR_NOT_FOUND;
+    }
+
+    /* 不再额外比较 project_name/version，直接交给 IDF 设置下次启动分区 */
+    esp_err_t err = esp_ota_set_boot_partition(other);
+    ota_release();
+    return err;
+}
+
 /* 假定调用者已通过 ota_claim() 占用了 OTA（s_ota_busy 已置位） */
 static esp_err_t ota_download_locked(const char *url, volatile const char *cancelled,
                                      char *msg, size_t msg_size)

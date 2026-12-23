@@ -6,6 +6,12 @@
 
 esp_err_t ota_start_url(const char *url);
 
+/*
+ * 将下一次启动分区设置为当前运行的另一个 OTA 固件分区（不重启）。
+ * 不做 project_name/version 等固件判断；目标分区需能被 IDF 校验为有效 app 镜像。
+ */
+esp_err_t ota_switch_boot_partition(void);
+
 /* 供后台任务工具组等复用 */
 bool ota_url_is_allowed(const char *url);
 bool ota_is_busy(void);

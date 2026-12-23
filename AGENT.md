@@ -57,8 +57,7 @@ ClawCore 把 JSON 参数解析为 `claw_toolparameter[]`（字符串在 `valuest
 `claw_tool_cat()` 安全追加输出，`claw_tool_out_clear()` 每次执行前清空共享输出缓冲（`ClawShared` 下 output 是复用静态缓冲，不清空会拼到上次结果后面）。
 
 ### toolkits/system.c — "System" 工具组
-工具：`get_info`（芯片/核数/IDF 版本/uptime，以及 `internal ram`/`psram` 各自的 free/largest/total 字节数；无 PSRAM 时输出 `psram: none`）、`uptime`、`heap`（同样输出 internal ram / psram 统计）、`reboot`（用 300ms 的 esp_timer 延迟重启，保证工具输出先回送给 LLM）。
-`gpio_write`/`gpio_read` 及 `SAFE_PINS` 白名单已实现但被注释掉，未启用。
+工具：`get_info`（芯片/核数/IDF 版本、当前运行 app 的 `project_name`/`version`、编译日期时间与编译时 IDF 版本（`esp_app_get_description()`）、运行分区 label/地址/大小（`esp_ota_get_running_partition()`）、uptime，以及 `internal ram`/`psram` 各自的 free/largest/total 字节数；无 PSRAM 时输出 `psram: none`）、`local_time`（返回本地日期时间与星期、配置时区 `CONFIG_CLAWBOT_TIMEZONE` 与 epoch；SNTP 未同步时返回 `time not synced yet`）、`reboot`（用 300ms 的 esp_timer 延迟重启，保证工具输出先回送给 LLM）。
 
 ### toolkits/file.c — "Filemanager" 工具组
 所有操作限制在 `profile.Root/<ID>/workspace` 内：`resolve_path()` 拒绝含 `..` 的路径，绝对路径必须以 workspace 为前缀；`workspace_prepare()` 兜底 `mkdir`。
