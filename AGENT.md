@@ -30,7 +30,7 @@ ESP32-S3（ESP-IDF 5.5.2，目标 `esp32s3`）上的 LLM Agent 固件：通过 T
 输出直接用 `uart_write_bytes` 写终端 UART，提示符 `ClawBot> `。`ota` 命令会调用 `ota_start_url()` 创建后台任务，不阻塞终端；URL 默认只接受 `https://`，开启 `CONFIG_CLAWBOT_OTA_ALLOW_HTTP` 后才接受 `http://`。
 
 ### ota.c / ota.h — WiFi OTA
-- `ota_url_allowed()`：始终允许 `https://`；仅当 `CONFIG_CLAWBOT_OTA_ALLOW_HTTP`（`main/Kconfig`，默认关闭，并 `select ESP_HTTPS_OTA_ALLOW_HTTP`）时允许 `http://`，因此支持局域网 IP 直连（如 `http://192.168.1.100:8000/cccesp.bin`）。
+- `ota_url_allowed()`：始终允许 `https://`；仅当 `CONFIG_CLAWBOT_OTA_ALLOW_HTTP`（`main/Kconfig.projbuild`，默认关闭，并 `select ESP_HTTPS_OTA_ALLOW_HTTP`）时允许 `http://`，因此支持局域网 IP 直连（如 `http://192.168.1.100:8000/cccesp.bin`）。
 - `ota_url_is_allowed()`、`ota_is_busy()` 对外公开；`s_ota_busy` 由 `portMUX_TYPE` 临界区保护的 `ota_claim()`/`ota_release()` 管理，命令行与后台工具共用，防止并发 OTA。
 - `ota_start_url()`：校验 URL、占位忙标志；`strdup` URL 后创建 `ota` 任务（栈 8KB、优先级 5），任务内调用 `ota_download_locked()`，结束后释放 busy 并自删。
 - `ota_download(url, cancelled, msg, msg_size)`：阻塞执行 OTA 并写人类可读结果，供 `Background` 工具组复用；`cancelled` 非 NULL 时在下载循环中检查并协作式中止。
@@ -98,7 +98,9 @@ ClawCore 把 JSON 参数解析为 `claw_toolparameter[]`（字符串在 `valuest
   - `display/ssd1306.c` + `font6x12.c`
 - 约定：驱动不创建后台任务、不分配大块堆内存；`ssd1306_t` 内含 1KB 帧缓冲，需由调用方静态/全局持有；DHT/DS18B20 等微秒级时序传感器暂未加入；外设 UART 使用 UART1/2 并避开终端所选端口（Kconfig 自动互斥；默认模式下终端占用 UART1 时外设会自动改用 UART2 或禁用）。
 
-## main/Kconfig — 应用配置项
+## main/Kconfig.projbuild — 应用配置项
+
+该文件以组件 `main` 的 `Kconfig.projbuild` 形式被 ESP-IDF 收集，其顶层菜单 `ClawBot Configuration` 与 `Toolkit` 直接显示在 `menuconfig` 的根菜单下（与 `Component config` 等并列），而不是嵌套在 `Component config` 内。
 
 除时区外，还有 Telegram token 与注册口令（仅作为 NVS 未设置时的出厂默认值，运行期可用串口 `bot token` / `bot password` 覆盖）以及 `CONFIG_CLAWBOT_OTA_ALLOW_HTTP`（"Allow plain HTTP OTA downloads"，默认 `n`）：启用后 `select ESP_HTTPS_OTA_ALLOW_HTTP`，允许 `ota http://...`，仅用于可信局域网/测试；正式使用保持关闭走 HTTPS。
 
