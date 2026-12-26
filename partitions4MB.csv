@@ -1,0 +1,9 @@
+# ESPClaw1 partition table for ESP32-S3-WROOM-1-N4 / N4R2 (4MB flash)
+# 名称,     类型, 子类型, 偏移,     大小
+# Name,     Type, SubType, Offset,   Size
+nvs,        data, nvs,     0xA000,   0x6000
+otadata,    data, ota,     0x10000,  0x2000
+phy_init,   data, phy,     0x12000,  0x1000
+ota_0,      app,  ota_0,   0x20000,  0x190000
+ota_1,      app,  ota_1,   0x1B0000, 0x190000
+storage,    data, fat,     0x340000, 0xC0000

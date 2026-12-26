@@ -84,5 +84,3 @@ idf.py menuconfig   # optional: configure bot token, timezone, HTTP OTA, etc.
 idf.py build        # output: build/cccesp.bin
 idf.py -p PORT flash
 ```
-
-> Note: this repository targets the ESP32-S3-N16R8 (PSRAM is not enabled for now). If you use a different chip, provide a new partition table and specify it in menuconfig.

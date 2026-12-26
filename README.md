@@ -84,5 +84,3 @@ idf.py menuconfig   # 可选，配置 Bot token、时区、HTTP OTA 等
 idf.py build        # 产物：build/cccesp.bin
 idf.py -p PORT flash
 ```
-
-> 注意：本仓库面向 ESP32-S3-N16R8（当前未启用 PSRAM）。使用其他芯片时请提供新的分区表并在 menuconfig 中指定。
