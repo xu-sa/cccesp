@@ -1,6 +1,6 @@
 # ESPclaw1 项目说明
 
-ESP32-S3（ESP-IDF 5.5.2，目标 `esp32s3`）上的 LLM Agent 固件：通过 Telegram Bot 接收用户消息，交给本地 `Clawcore` 组件里的 LLM 引擎（默认 DeepSeek）处理，并由 LLM 调用一组工具（toolkit）操作设备；同时保留一个 UART0 命令行终端。
+ESP32-S3（ESP-IDF 5.5.2，目标 `esp32s3`）上的 LLM Agent 固件：通过 Telegram Bot 接收用户消息，交给本地 `Clawcore` 组件里的 LLM 引擎（默认 DeepSeek）处理，并由 LLM 调用一组工具（toolkit）操作设备；同时保留一个 UART 命令行终端（端口可通过 Kconfig `ClawBot Configuration -> Terminal UART` 选择，默认 UART0）。
 
 ## 构建与结构
 
@@ -18,16 +18,16 @@ ESP32-S3（ESP-IDF 5.5.2，目标 `esp32s3`）上的 LLM Agent 固件：通过 T
 2. 初始化 NVS（页满/版本不符时擦除重试）。
 3. `wifi_init_driver()`（sawifi）。
 4. 配置时区 `Europe/Warsaw` 并启动 SNTP（`pool.ntp.org`）。
-5. 安装 UART0 终端驱动（115200，8N1，引脚由 `commandline.h` 宏 `TERM_*` 指定）。
+5. 安装终端 UART 驱动（端口/波特率/引脚由 Kconfig `ClawBot Configuration -> Terminal UART` 选择，默认 UART0、115200、8N1；宏 `TERM_*` 在 `commandline.h` 中映射）。
 6. `wifi_sta_auto()`：用 NVS 中保存的 WiFi 配置连接。
 7. 向 ClawCore 全局注册 6 个工具组：System / Filemanager / WiFi / Settings / Scheduler / Background。
 8. `scheduler_set_trigger(telegrambot_trigger)` / `background_set_trigger(telegrambot_trigger)` 注入完成通知回调。
 9. `telegrambot_start()` 启动 Bot 轮询任务，然后进入 `terminal_loop()`（永不返回）。
 
-### commandline.c / commandline.h — UART0 命令行
+### commandline.c / commandline.h — 命令行终端
 基于轮询的简单行编辑器（支持退格、Ctrl+C、回车），命令表 `g_cmds`：
 `help / echo / info / uptime / heap / clear / reboot / wifi <ap|sta [ssid pass]|off> / bot <start|stop|token [token]|password [pass]> / ota <url>`。`bot token` / `bot password` 把 Telegram Bot Token 与注册口令写入 NVS（命名空间 `tgcfg`）并立即生效，留空参则打印当前值。
-输出直接用 `uart_write_bytes` 写 UART0，提示符 `ClawBot> `。`ota` 命令会调用 `ota_start_url()` 创建后台任务，不阻塞终端；URL 默认只接受 `https://`，开启 `CONFIG_CLAWBOT_OTA_ALLOW_HTTP` 后才接受 `http://`。
+输出直接用 `uart_write_bytes` 写终端 UART，提示符 `ClawBot> `。`ota` 命令会调用 `ota_start_url()` 创建后台任务，不阻塞终端；URL 默认只接受 `https://`，开启 `CONFIG_CLAWBOT_OTA_ALLOW_HTTP` 后才接受 `http://`。
 
 ### ota.c / ota.h — WiFi OTA
 - `ota_url_allowed()`：始终允许 `https://`；仅当 `CONFIG_CLAWBOT_OTA_ALLOW_HTTP`（`main/Kconfig`，默认关闭，并 `select ESP_HTTPS_OTA_ALLOW_HTTP`）时允许 `http://`，因此支持局域网 IP 直连（如 `http://192.168.1.100:8000/cccesp.bin`）。
@@ -87,7 +87,7 @@ ClawCore 把 JSON 参数解析为 `claw_toolparameter[]`（字符串在 `valuest
 
 ## main/driver/ — 外设驱动与 MCU 控制器初始化
 
-- `board_config.h`：板级唯一硬件配置（I2C/SPI/UART 引脚与参数、ADC unit、LEDC timer 槽位频率）。
+- `board_config.h`：板级硬件配置映射层，具体选项来自 Kconfig `Toolkit -> Board Configuration` 子菜单；`Board BUS pin configuration` 选择 `Default mode`（内置默认引脚）或 `Custom BUS pins`（可单独开关并配置 I2C/SPI/UART 的端口、引脚与参数，以及 ADC unit 与 PWM timer 频率/分辨率）。
 - `periph_init.c`：`app_main` 中调用一次 `periph_init()`，初始化 I2C/SPI/UART/ADC/LEDC 控制器并检查控制器引脚冲突；`periph_i2c_bus()` / `periph_spi_host()` / `periph_uart_port()` / `periph_adc_unit()` 供设备驱动获取共享句柄。
 - `bus_i2c.c` / `bus_spi.c` / `bus_uart.c`：总线薄封装；I2C 单次事务超时 50ms，`i2c_bus_probe()` 用于探测从设备。
 - `pwm.c`：LEDC timer 统一配置（SERVO 50Hz/14bit、MOTOR 20kHz/10bit）和 channel 占用检查，驱动不自行调用 `ledc_timer_config`。
@@ -96,7 +96,7 @@ ClawCore 把 JSON 参数解析为 `claw_toolparameter[]`（字符串在 `valuest
   - `motor/motor_servo.c`、`motor_dc.c`、`stepper_stepdir.c`、`stepper_4phase.c`
   - `sensor/analog_in.c`、`sensor_bh1750.c`、`sensor_bme280.c`、`sensor_hcsr04.c`
   - `display/ssd1306.c` + `font6x12.c`
-- 约定：驱动不创建后台任务、不分配大块堆内存；`ssd1306_t` 内含 1KB 帧缓冲，需由调用方静态/全局持有；DHT/DS18B20 等微秒级时序传感器暂未加入；外设 UART 只用 UART1/2，UART0 留给终端。
+- 约定：驱动不创建后台任务、不分配大块堆内存；`ssd1306_t` 内含 1KB 帧缓冲，需由调用方静态/全局持有；DHT/DS18B20 等微秒级时序传感器暂未加入；外设 UART 使用 UART1/2 并避开终端所选端口（Kconfig 自动互斥；默认模式下终端占用 UART1 时外设会自动改用 UART2 或禁用）。
 
 ## main/Kconfig — 应用配置项
 

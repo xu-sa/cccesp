@@ -59,7 +59,7 @@ void app_main(void) {
         }
     }
 
-    {//init UART0
+    {//init terminal UART
         uart_config_t cfg = {
             .baud_rate  = TERM_BAUDRATE,
             .data_bits  = UART_DATA_8_BITS,

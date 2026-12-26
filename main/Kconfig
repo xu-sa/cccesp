@@ -20,7 +20,7 @@ menu "ClawBot Configuration"
             
     config CLAWBOT_TIMEZONE
         string "Timezone (POSIX TZ string)"
-        default "Europe/Warsaw"
+        default "Asia/Shanghai"
         help
             "Asia/Shanghai","UTC".
 
@@ -32,5 +32,236 @@ menu "ClawBot Configuration"
             Allow `ota http://<ip>:<port>/<file>.bin` in addition to https://.
             Plain HTTP is not encrypted or authenticated; only use it on a
             trusted LAN for testing. Supports direct IP URLs without DNS/TLS.
+
+    menu "Terminal UART"
+
+        choice CLAWBOT_TERM_UART_PORT
+            prompt "Terminal UART port"
+            default CLAWBOT_TERM_UART_0
+            depends on SOC_UART_SUPPORTED
+            config CLAWBOT_TERM_UART_0
+                bool "UART_NUM_0"
+                help
+                    Use UART0 for the ClawBot terminal (default).
+            config CLAWBOT_TERM_UART_1
+                bool "UART_NUM_1"
+                depends on SOC_UART_NUM > 1
+            config CLAWBOT_TERM_UART_2
+                bool "UART_NUM_2"
+                depends on SOC_UART_NUM > 2
+        endchoice
+
+        config CLAWBOT_TERM_UART_BAUDRATE
+            int "Terminal UART baud rate"
+            range 1200 2000000
+            default 115200
+            depends on SOC_UART_SUPPORTED
+
+        config CLAWBOT_TERM_UART_TX_GPIO
+            int "Terminal UART TX GPIO (-1 = default/unchanged)"
+            range -1 SOC_GPIO_OUT_RANGE_MAX
+            default -1
+            depends on SOC_UART_SUPPORTED
+            help
+                -1 keeps the existing/ROM default pin (UART_PIN_NO_CHANGE).
+                When the terminal uses UART_NUM_1/UART_NUM_2, set this to an
+                explicit GPIO and avoid the auxiliary UART pins.
+
+        config CLAWBOT_TERM_UART_RX_GPIO
+            int "Terminal UART RX GPIO (-1 = default/unchanged)"
+            range -1 SOC_GPIO_OUT_RANGE_MAX
+            default -1
+            depends on SOC_UART_SUPPORTED
+            help
+                -1 keeps the existing/ROM default pin (UART_PIN_NO_CHANGE).
+                When the terminal uses UART_NUM_1/UART_NUM_2, set this to an
+                explicit GPIO and avoid the auxiliary UART pins.
+
+        config CLAWBOT_TERM_UART_BUF_SIZE
+            int "Terminal UART RX/TX ring buffer size (bytes)"
+            range 256 8192
+            default 1024
+            depends on SOC_UART_SUPPORTED
+
+    endmenu
+
+endmenu
+
+menu "Toolkit"
+
+    menu "Board Configuration"
+
+        choice CLAWBOT_BOARD_BUS_MODE
+            prompt "Board BUS pin configuration"
+            default CLAWBOT_BOARD_BUS_DEFAULT
+            config CLAWBOT_BOARD_BUS_DEFAULT
+                bool "Default mode"
+                help
+                    Use the built-in BUS pin assignments:
+                    I2C SDA=GPIO8/SCL=GPIO9, SPI MOSI=GPIO11/MISO=GPIO12/SCLK=GPIO13,
+                    UART1 TX=GPIO17/RX=GPIO18.
+            config CLAWBOT_BOARD_BUS_CUSTOM
+                bool "Custom BUS pins"
+                help
+                    Enable custom controller enable switches, ports and BUS pins.
+        endchoice
+
+        if CLAWBOT_BOARD_BUS_CUSTOM
+
+            config CLAWBOT_BOARD_I2C_ENABLE
+                bool "Enable I2C controller"
+                default y
+                depends on SOC_I2C_SUPPORTED
+
+            choice CLAWBOT_BOARD_I2C_PORT
+                prompt "I2C port"
+                default CLAWBOT_BOARD_I2C_PORT_0
+                depends on CLAWBOT_BOARD_I2C_ENABLE
+                config CLAWBOT_BOARD_I2C_PORT_0
+                    bool "I2C_NUM_0"
+                config CLAWBOT_BOARD_I2C_PORT_1
+                    bool "I2C_NUM_1"
+                    depends on SOC_I2C_NUM > 1
+            endchoice
+
+            config CLAWBOT_BOARD_I2C_SDA_GPIO
+                int "I2C SDA GPIO"
+                range 0 SOC_GPIO_OUT_RANGE_MAX
+                default 8
+                depends on CLAWBOT_BOARD_I2C_ENABLE
+            config CLAWBOT_BOARD_I2C_SCL_GPIO
+                int "I2C SCL GPIO"
+                range 0 SOC_GPIO_OUT_RANGE_MAX
+                default 9
+                depends on CLAWBOT_BOARD_I2C_ENABLE
+            config CLAWBOT_BOARD_I2C_FREQ_HZ
+                int "I2C clock frequency (Hz)"
+                range 10000 1000000
+                default 400000
+                depends on CLAWBOT_BOARD_I2C_ENABLE
+            config CLAWBOT_BOARD_I2C_ENABLE_PULLUP
+                bool "Enable internal I2C pull-ups"
+                default y
+                depends on CLAWBOT_BOARD_I2C_ENABLE
+
+            config CLAWBOT_BOARD_SPI_ENABLE
+                bool "Enable SPI controller"
+                default y
+                depends on SOC_GPSPI_SUPPORTED
+
+            choice CLAWBOT_BOARD_SPI_HOST
+                prompt "SPI host"
+                default CLAWBOT_BOARD_SPI_HOST_2
+                depends on CLAWBOT_BOARD_SPI_ENABLE
+                config CLAWBOT_BOARD_SPI_HOST_2
+                    bool "SPI2_HOST"
+                config CLAWBOT_BOARD_SPI_HOST_3
+                    bool "SPI3_HOST"
+                    depends on SOC_SPI_PERIPH_NUM > 2
+            endchoice
+
+            config CLAWBOT_BOARD_SPI_MOSI_GPIO
+                int "SPI MOSI GPIO"
+                range 0 SOC_GPIO_OUT_RANGE_MAX
+                default 11
+                depends on CLAWBOT_BOARD_SPI_ENABLE
+            config CLAWBOT_BOARD_SPI_MISO_GPIO
+                int "SPI MISO GPIO"
+                range 0 SOC_GPIO_OUT_RANGE_MAX
+                default 12
+                depends on CLAWBOT_BOARD_SPI_ENABLE
+            config CLAWBOT_BOARD_SPI_SCLK_GPIO
+                int "SPI SCLK GPIO"
+                range 0 SOC_GPIO_OUT_RANGE_MAX
+                default 13
+                depends on CLAWBOT_BOARD_SPI_ENABLE
+            config CLAWBOT_BOARD_SPI_MAX_XFER
+                int "SPI max transfer size (bytes)"
+                range 256 16384
+                default 4096
+                depends on CLAWBOT_BOARD_SPI_ENABLE
+
+            config CLAWBOT_BOARD_UART_ENABLE
+                bool "Enable auxiliary UART controller"
+                default y
+                depends on SOC_UART_SUPPORTED && (SOC_UART_NUM > 1) && !(CLAWBOT_TERM_UART_1 && SOC_UART_NUM < 3)
+                help
+                    Disabled automatically when no free UART remains after
+                    the terminal UART selection.
+
+            choice CLAWBOT_BOARD_UART_PORT
+                prompt "Auxiliary UART port"
+                depends on CLAWBOT_BOARD_UART_ENABLE
+                default CLAWBOT_BOARD_UART_PORT_2 if CLAWBOT_TERM_UART_1
+                default CLAWBOT_BOARD_UART_PORT_1
+                config CLAWBOT_BOARD_UART_PORT_1
+                    bool "UART_NUM_1"
+                    depends on !CLAWBOT_TERM_UART_1
+                config CLAWBOT_BOARD_UART_PORT_2
+                    bool "UART_NUM_2"
+                    depends on SOC_UART_NUM > 2 && !CLAWBOT_TERM_UART_2
+            endchoice
+
+            config CLAWBOT_BOARD_UART_TX_GPIO
+                int "UART TX GPIO"
+                range 0 SOC_GPIO_OUT_RANGE_MAX
+                default 17
+                depends on CLAWBOT_BOARD_UART_ENABLE
+            config CLAWBOT_BOARD_UART_RX_GPIO
+                int "UART RX GPIO"
+                range 0 SOC_GPIO_OUT_RANGE_MAX
+                default 18
+                depends on CLAWBOT_BOARD_UART_ENABLE
+            config CLAWBOT_BOARD_UART_BAUD
+                int "UART baud rate"
+                range 1200 2000000
+                default 115200
+                depends on CLAWBOT_BOARD_UART_ENABLE
+            config CLAWBOT_BOARD_UART_BUF_SIZE
+                int "UART RX/TX ring buffer size (bytes)"
+                range 256 8192
+                default 1024
+                depends on CLAWBOT_BOARD_UART_ENABLE
+
+        endif # CLAWBOT_BOARD_BUS_CUSTOM
+
+        config CLAWBOT_BOARD_ADC_ENABLE
+            bool "Enable ADC controller"
+            default y
+            depends on SOC_ADC_SUPPORTED
+
+        choice CLAWBOT_BOARD_ADC_UNIT
+            prompt "ADC unit"
+            default CLAWBOT_BOARD_ADC_UNIT_1
+            depends on CLAWBOT_BOARD_ADC_ENABLE
+            config CLAWBOT_BOARD_ADC_UNIT_1
+                bool "ADC_UNIT_1"
+            config CLAWBOT_BOARD_ADC_UNIT_2
+                bool "ADC_UNIT_2"
+                depends on SOC_ADC_PERIPH_NUM > 1
+        endchoice
+
+        config CLAWBOT_BOARD_PWM_SERVO_FREQ_HZ
+            int "Servo PWM frequency (Hz)"
+            range 20 500
+            default 50
+            depends on SOC_LEDC_SUPPORTED
+        config CLAWBOT_BOARD_PWM_SERVO_RES_BITS
+            int "Servo PWM resolution (bits)"
+            range 1 14
+            default 14
+            depends on SOC_LEDC_SUPPORTED
+        config CLAWBOT_BOARD_PWM_MOTOR_FREQ_HZ
+            int "DC motor PWM frequency (Hz)"
+            range 100 50000
+            default 20000
+            depends on SOC_LEDC_SUPPORTED
+        config CLAWBOT_BOARD_PWM_MOTOR_RES_BITS
+            int "DC motor PWM resolution (bits)"
+            range 1 14
+            default 10
+            depends on SOC_LEDC_SUPPORTED
+
+    endmenu
 
 endmenu
