@@ -11,4 +11,5 @@ components/Clawcore/src
 __pycache__/
 *.pyc
 script/firmware/
+release
 
