@@ -87,7 +87,7 @@ menu "ClawBot Configuration"
 
 endmenu
 
-menu "Toolkit"
+menu "ClawBot Toolkit"
 
     menu "Board Configuration"
 
