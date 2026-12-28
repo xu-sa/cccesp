@@ -1,5 +1,6 @@
 #include "wifi.h"
 #include "common.h"
+#include "level.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -12,6 +13,7 @@
 static void claw_wifi_status(void* pf, claw_toolparameter* inputs,
                              unsigned int size, char* output, unsigned int limit)
 {
+    LEVEL_GUARD(pf, "WiFi", output, limit);
     claw_tool_out_clear(output, limit);
     (void)pf; (void)inputs; (void)size;
 
@@ -63,6 +65,7 @@ static void claw_wifi_status(void* pf, claw_toolparameter* inputs,
 static void claw_wifi_scan(void* pf, claw_toolparameter* inputs,
                            unsigned int size, char* output, unsigned int limit)
 {
+    LEVEL_GUARD(pf, "WiFi", output, limit);
     claw_tool_out_clear(output, limit);
     (void)pf; (void)inputs; (void)size;
 

@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <inttypes.h>
 #include <dirent.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -20,7 +21,7 @@
 // #include <ccoreAPI.h>
 #include <ccoreUtils.h>
 #include "scheduler.h"
-#include "background.h"
+#include "level.h"
 /* ------------------------------------------------------------------ */
 /* 配置                                                               */
 /* ------------------------------------------------------------------ */
@@ -183,6 +184,7 @@ typedef struct tg_user {
     int64_t       chat_id;
     char          chatID[32];    
     char          root[64];//profile.root
+    char          level;   // 权限等级 1..4，持久化在 root/acl
     struct tg_user* next;
 } tg_user;
 
@@ -201,6 +203,7 @@ enum {
     TG_R_EXISTS   = 2,
     TG_R_NOTFOUND = 3,
     TG_R_FAIL     = 4,
+    TG_R_BUSY     = 5,   /* 后台工具任务运行中，请用户稍后再试 */
 };
 
 typedef struct {
@@ -228,12 +231,65 @@ static void tg_response_unlock(void) {
 
 //User management
 
+/* 权限等级持久化：/claw/<chat_id>/acl，内容为十进制等级数字。
+ * 用 POSIX open/read/write/close（不用 stdio 的 fprintf/fscanf），
+ * 避免 stdio 格式化路径（_vfprintf_r/_svfprintf_r 各约 800 字节栈）
+ * 叠加在 3.5KB 的主任务栈上导致栈溢出。 */
+static int tg_acl_path(const char* root, const char* suffix, char* path, size_t cap)
+{
+    size_t rl = strlen(root), sl = strlen(suffix);
+    if (rl + sl + 1 > cap) return 0;
+    memcpy(path, root, rl);
+    memcpy(path + rl, suffix, sl + 1);
+    return 1;
+}
+
+static char tg_acl_load(const char* root)
+{
+    char path[80];
+    if (!tg_acl_path(root, "/acl", path, sizeof(path))) return LEVEL_DEFAULT;
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return LEVEL_DEFAULT;
+    char buf[8];
+    int n = read(fd, buf, sizeof(buf));
+    close(fd);
+    if (n <= 0) return LEVEL_DEFAULT;
+    int v = 0, digits = 0;
+    int i = 0;
+    while (i < n && (buf[i] == ' ' || buf[i] == '\t' || buf[i] == '\r' || buf[i] == '\n')) i++;
+    for (; i < n; i++) {
+        if (buf[i] < '0' || buf[i] > '9') break;
+        v = v * 10 + (buf[i] - '0');
+        if (++digits > 2) return LEVEL_DEFAULT;
+    }
+    if (digits == 0 || v < LEVEL_MIN || v > LEVEL_MAX) return LEVEL_DEFAULT;
+    return (char)v;
+}
+
+static char tg_acl_save(const char* root, char level)
+{
+    char path[80], tmp[84], out[4];
+    if (level < LEVEL_MIN || level > LEVEL_MAX) return 0;
+    if (!tg_acl_path(root, "/acl", path, sizeof(path)) ||
+        !tg_acl_path(root, "/acl.tmp", tmp, sizeof(tmp)))
+        return 0;
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (fd < 0) return 0;
+    out[0] = (char)('0' + level);
+    out[1] = '\n';
+    int w = write(fd, out, 2);
+    if (close(fd) != 0 || w != 2) { unlink(tmp); return 0; }
+    if (rename(tmp, path) != 0) { unlink(tmp); return 0; }
+    return 1;
+}
+
 static tg_user* tg_user_alloc(int64_t chat_id) {
     tg_user* u = calloc(1, sizeof(*u));
     if (!u) return NULL;
     u->chat_id = chat_id;
     snprintf(u->chatID, sizeof(u->chatID), "%" PRId64, chat_id);
     snprintf(u->root, sizeof(u->root), TG_ROOT_BASE "/%" PRId64, chat_id);
+    u->level = tg_acl_load(u->root);
     return u;
 }
 
@@ -249,6 +305,59 @@ static tg_user* find_user_by_profile(claw_profile* pf) {
         if (u->profile == pf) { tg_users_unlock(); return u; }
     tg_users_unlock();
     return NULL;
+}
+
+char telegrambot_level_of_profile(void* pf)
+{
+    char level = 0;
+    tg_users_lock();
+    for (tg_user* u = TG_Users; u; u = u->next)
+        if (u->profile == pf) { level = u->level; break; }
+    tg_users_unlock();
+    return level;
+}
+
+int telegrambot_set_level(int64_t chatID, char level)
+{
+    if (level < LEVEL_MIN || level > LEVEL_MAX) return -1;
+    tg_users_lock();
+    tg_user* u = NULL;
+    for (tg_user* i = TG_Users; i; i = i->next)
+        if (i->chat_id == chatID) { u = i; break; }
+    if (!u) { tg_users_unlock(); return 0; }
+    int ok = tg_acl_save(u->root, level);
+    if (ok) u->level = level;
+    tg_users_unlock();
+    return ok ? 1 : -1;
+}
+
+int telegrambot_list_users(char* out, size_t out_size)
+{
+    if (!out || out_size == 0) return 0;
+    out[0] = '\0';
+    int n = 0;
+    size_t used = 0;
+    tg_users_lock();
+    for (tg_user* u = TG_Users; u; u = u->next) {
+        char tks[128];
+        tks[0] = '\0';
+        const char* const* list = level_toolkits(u->level);
+        size_t tl = 0;
+        for (int i = 0; list && list[i]; i++) {
+            int w = snprintf(tks + tl, sizeof(tks) - tl, "%s%s",
+                             tl ? ", " : "", list[i]);
+            if (w < 0 || (size_t)w >= sizeof(tks) - tl) break;
+            tl += (size_t)w;
+        }
+        if (!tks[0]) snprintf(tks, sizeof(tks), "(none)");
+        int w = snprintf(out + used, out_size - used, "%s  level=%d  toolkits=%s\n",
+                         u->chatID, (int)u->level, tks);
+        if (w < 0 || (size_t)w >= out_size - used) break;
+        used += (size_t)w;
+        n++;
+    }
+    tg_users_unlock();
+    return n;
 }
 
 static void tg_rm_rf(const char* path) {
@@ -319,14 +428,8 @@ static char command_start(tg_user* user) {
     // claw_profile_enable_toolkit(p, "WiFi");
     // claw_profile_enable_toolkit(p, "Settings");
     claw_profile_enable_toolkit(p, "Scheduler");
-    claw_profile_enable_toolkit(p, "Background");
     claw_profile_run(p, NULL, ClawShared);
-    {
-        claw_event evt={0};
-        evt.payload="/profile load";
-        evt.type=claw_event_UserCommand;
-        claw_profile_PostEvent(p,&evt);
-    }
+    claw_util_file_load_profile(p,NULL,NULL,0);
     if (!p->state) {
         ESP_LOGW(TAG, "profile %s failed to start (Memory init failed?)", user->chatID);
         free(p);
@@ -340,8 +443,8 @@ static char command_start(tg_user* user) {
 static char command_stop(tg_user* user) {
     if (!user || !user->profile) return TG_R_NOTFOUND;
     claw_profile* pf = user->profile;
-    scheduler_clear(pf);   /* 先清任务，避免悬空 profile 指针 */
-    background_clear(pf);
+    /* 有后台工具任务仍在运行：直接返回忙，由调用方提示用户等待 */
+    if (!scheduler_clear(pf)) return TG_R_BUSY;
     user->profile = NULL;  /* 先解除映射，后台完成通知不会再投递到即将销毁的 profile */
     claw_profile_stop(pf);
     free(pf);
@@ -362,6 +465,7 @@ static char command_new(const char* token, int64_t chatID) {
 
     tg_user* u = tg_user_alloc(chatID);
     if (!u) return TG_R_FAIL;
+    tg_acl_save(u->root, u->level);      /* 首次注册落盘默认等级 */
 
     tg_users_lock();
     u->next = TG_Users;
@@ -377,17 +481,22 @@ static char command_delete(const char* token, int64_t chatID) {
     if (!token || !expected[0] || strcmp(token, expected) != 0) return TG_R_BADTOKEN;
 
     tg_users_lock();
-    tg_user** pp = &TG_Users;
-    tg_user* u;
-    while ((u = *pp) && u->chat_id != chatID) pp = &u->next;
-    if (u) *pp = u->next;               /* 从链表中摘除 */
+    tg_user* u = TG_Users;
+    while (u && u->chat_id != chatID) u = u->next;
     tg_users_unlock();
 
     if (!u) return TG_R_NOTFOUND;
 
+    /* 有后台工具任务仍在运行：不摘除用户、不删目录，返回忙让用户等待 */
+    if (u->profile && !scheduler_clear(u->profile)) return TG_R_BUSY;
+
+    tg_users_lock();
+    tg_user** pp = &TG_Users;
+    while (*pp && *pp != u) pp = &(*pp)->next;
+    if (*pp) *pp = u->next;              /* 从链表中摘除 */
+    tg_users_unlock();
+
     if (u->profile) {                    /* 先停 profile，再释放节点 */
-        scheduler_clear(u->profile);     /* 清任务，避免悬空 profile 指针 */
-        background_clear(u->profile);
         claw_profile_stop(u->profile);
         free(u->profile);
         u->profile = NULL;
@@ -416,6 +525,74 @@ static char command_delete(const char* token, int64_t chatID) {
     // buf.len += n;
     // buf.data[buf.len] = '\0';
 // }
+
+/* 估算 cJSON 字符串输出长度（含两侧引号与转义，与 cJSON print_string_ptr 规则一致） */
+static size_t tg_json_str_len(const char* s) {
+    size_t n = 2;   /* 两侧引号 */
+    if (!s) return n;
+    for (const unsigned char* p = (const unsigned char*)s; *p; p++) {
+        switch (*p) {
+            case '\"': case '\\': case '\b': case '\f':
+            case '\n': case '\r': case '\t':
+                n += 2; break;
+            default:
+                n += (*p < 0x20) ? 6 : 1; break;
+        }
+    }
+    return n;
+}
+
+/* 写入 JSON 字符串（含两侧引号与转义，规则与 tg_json_str_len 一致） */
+static char* tg_json_put_str(char* dst, const char* s) {
+    static const char hex[] = "0123456789abcdef";
+    *dst++ = '\"';
+    if (s) {
+        for (const unsigned char* p = (const unsigned char*)s; *p; p++) {
+            unsigned char c = *p;
+            switch (c) {
+                case '\"': *dst++ = '\\'; *dst++ = '\"'; break;
+                case '\\': *dst++ = '\\'; *dst++ = '\\'; break;
+                case '\b': *dst++ = '\\'; *dst++ = 'b';  break;
+                case '\f': *dst++ = '\\'; *dst++ = 'f';  break;
+                case '\n': *dst++ = '\\'; *dst++ = 'n';  break;
+                case '\r': *dst++ = '\\'; *dst++ = 'r';  break;
+                case '\t': *dst++ = '\\'; *dst++ = 't';  break;
+                default:
+                    if (c < 0x20) {
+                        *dst++ = '\\'; *dst++ = 'u';
+                        *dst++ = '0';  *dst++ = '0';
+                        *dst++ = hex[(c >> 4) & 0x0F];
+                        *dst++ = hex[c & 0x0F];
+                    } else {
+                        *dst++ = (char)c;
+                    }
+                    break;
+            }
+        }
+    }
+    *dst++ = '\"';
+    return dst;
+}
+
+/* 构造 sendMessage 请求体 {"chat_id":...,"text":...}：按估算长度一次分配 PSRAM 并
+   直接写转义结果（不经 cJSON 树中转拷贝）；调用方用 CLAW_FREE 释放 */
+static char* tg_msg_body(const char* chat_id, const char* text) {
+    if (!chat_id) chat_id = "";
+    if (!text) text = "";
+    size_t cap = tg_json_str_len(chat_id) + tg_json_str_len(text) + 32;
+    char* body = (char*)CLAW_MALLOC(cap);
+    if (!body) return NULL;
+    char* p = body;
+    memcpy(p, "{\"chat_id\":", 11);
+    p += 11;
+    p = tg_json_put_str(p, chat_id);
+    memcpy(p, ",\"text\":", 8);
+    p += 8;
+    p = tg_json_put_str(p, text);
+    *p++ = '}';
+    *p = '\0';
+    return body;
+}
 
 static char* tg_http_request(const char* url, esp_http_client_method_t method,
                              const char* body, int* out_code) {
@@ -471,17 +648,11 @@ static char* tg_http_request(const char* url, esp_http_client_method_t method,
 
 static int tg_send_message(int64_t chat_id, const char* text) {
     if (!text || !text[0]) return -1;
-    
 
     char chat_id_str[32];
     snprintf(chat_id_str, sizeof(chat_id_str), "%" PRId64, chat_id);
 
-    cJSON* root = cJSON_CreateObject();
-    if (!root) return -1;
-    cJSON_AddStringToObject(root, "chat_id", chat_id_str);
-    cJSON_AddStringToObject(root, "text", text);
-    char* body = cJSON_PrintUnformatted(root);
-    cJSON_Delete(root);
+    char* body = tg_msg_body(chat_id_str, text);
     if (!body) return -1;
 
     char tok[TG_TOKEN_MAX];
@@ -491,7 +662,7 @@ static int tg_send_message(int64_t chat_id, const char* text) {
 
     int code = -1;
     char* resp = tg_http_request(g_url2, HTTP_METHOD_POST, body, &code);
-    free(body);
+    CLAW_FREE(body);
     if (code != 200) {
         ESP_LOGW(TAG, "sendMessage -> HTTP %d: %s", code, resp ? resp : "(no body)");
     }
@@ -521,16 +692,10 @@ static void tg_response(void* Whom, unsigned int ID, char* output) {
 
     int code = -1;
     char* resp = NULL;
-    cJSON* root = cJSON_CreateObject();
-    if (root) {
-        cJSON_AddStringToObject(root, "chat_id", user->chatID);
-        cJSON_AddStringToObject(root, "text", output);
-        char* body = cJSON_PrintUnformatted(root);
-        cJSON_Delete(root);
-        if (body) {
-            resp = tg_http_request(g_url2, HTTP_METHOD_POST, body, &code);
-            free(body);
-        }
+    char* body = tg_msg_body(user->chatID, output);
+    if (body) {
+        resp = tg_http_request(g_url2, HTTP_METHOD_POST, body, &code);
+        CLAW_FREE(body);
     }
     if (code != 200) {
         ESP_LOGW(TAG, "sendMessage -> HTTP %d: %s", code, resp ? resp : "(no body)");
@@ -542,21 +707,22 @@ static void tg_response(void* Whom, unsigned int ID, char* output) {
 static void tg_cleanup(void* evt_) {
     claw_event* evt = evt_;
     if (!evt) return;
-    if (evt->payload)  free(evt->payload);
-    if (evt->Img)      free(evt->Img);
-    if (evt->UserName) free(evt->UserName);
+    if (evt->payload)  CLAW_FREE(evt->payload);
+    if (evt->Img)      CLAW_FREE(evt->Img);
+    if (evt->UserName) CLAW_FREE(evt->UserName);
 }
 
-void telegrambot_trigger(void* pf_, const char* text) {
+void telegrambot_trigger(void* pf_, char* text) {
     claw_profile* pf = (claw_profile*)pf_;
-    if (!pf || !text || !text[0]) return;
+    if (!text) return;
+    if (!pf || !text[0]) { CLAW_FREE(text); return; }
     tg_user* user = find_user_by_profile(pf);
-    if (!user || user->profile != pf) return;
+    if (!user || user->profile != pf) { CLAW_FREE(text); return; }
 
     claw_event evt = {0};
     evt.type            = claw_event_UserRound;
     evt.Whom            = user;
-    evt.payload         = strdup(text);
+    evt.payload         = text;   /* 接管所有权：由事件 CleanUp 的 CLAW_FREE 释放 */
     evt.ChannelResponse = tg_response;
     evt.CleanUp         = tg_cleanup;
     if (claw_profile_PostEvent(pf, &evt) != ClawOK)tg_cleanup(&evt);
@@ -584,7 +750,7 @@ static void telegramBot_main(void* arg) {
         char* body = tg_http_request(g_url, HTTP_METHOD_GET, NULL, &code);
         if (code != 200 || !body) {
             ESP_LOGW(TAG, "getUpdates failed: HTTP %d", code);
-            free(body);
+            CLAW_FREE(body);
             vTaskDelay(pdMS_TO_TICKS(1000*10));
             continue;
         }
@@ -669,6 +835,7 @@ static void telegramBot_main(void* arg) {
                             } else if (!strcmp(cmd, "/delete")) {
                                 char r = command_delete(token, chatID);
                                 if (r == TG_R_OK)            tg_send_message(chatID, "Unregistered user");
+                                else if (r == TG_R_BUSY)     tg_send_message(chatID, "Background task is running, please wait and try again later");
                                 else if (r == TG_R_NOTFOUND) tg_send_message(chatID, "You are not registered");
                                 else                         tg_send_message(chatID, "False Access Token");
                             } else {
@@ -687,6 +854,7 @@ static void telegramBot_main(void* arg) {
                         if (!strcmp(cmd, "/stop")) {
                             char r = command_stop(user);
                             if (r == TG_R_OK)            tg_send_message(chatID, "Chatbot stopped");
+                            else if (r == TG_R_BUSY)     tg_send_message(chatID, "Background task is running, please wait and try again later");
                             else if (r == TG_R_NOTFOUND) tg_send_message(chatID, "Chatbot not online");
                             goto clean;
                         }
@@ -702,13 +870,13 @@ dispatch:
                     claw_event evt = {0};
                     evt.type            = evt_type;
                     evt.Whom            = user;
-                    evt.payload         = strdup(msg);
-                    evt.UserName        = username ? strdup(username) : NULL;
+                    evt.payload         = CLAW_STRDUP(msg);
+                    evt.UserName        = username ? CLAW_STRDUP(username) : NULL;
                     evt.Img             = NULL;
                     evt.ChannelResponse = tg_response;
                     evt.CleanUp         = tg_cleanup;
-                    if (claw_profile_PostEvent(user->profile, &evt) != ClawOK) {
-                        ESP_LOGW(TAG, "PostEvent failed for chat %s", user->chatID);
+                    if (!evt.payload || claw_profile_PostEvent(user->profile, &evt) != ClawOK) {
+                        if (evt.payload) ESP_LOGW(TAG, "PostEvent failed for chat %s", user->chatID);
                         tg_cleanup(&evt);
                     }
                 }
@@ -726,7 +894,11 @@ clean:
     while (u) {
         tg_user* n = u->next;
         if (u->profile) {
-            background_clear(u->profile);
+            /* 退出清理无用户可通知：等待后台工具任务结束后再释放 profile */
+            while (!scheduler_clear(u->profile)) {
+                ESP_LOGI(TAG, "waiting for background task of chat %s", u->chatID);
+                vTaskDelay(pdMS_TO_TICKS(100));
+            }
             claw_profile_stop(u->profile);
             free(u->profile);
         }

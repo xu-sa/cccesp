@@ -1,5 +1,6 @@
 #include "file.h"
 #include "common.h"
+#include "level.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -121,6 +122,7 @@ static int resolve_path(void* pf, const char* in, char* out, unsigned int size)
 static void claw_file_list(void* pf, claw_toolparameter* inputs,
                            unsigned int size, char* output, unsigned int limit)
 {
+    LEVEL_GUARD(pf, "Filemanager", output, limit);
     claw_tool_out_clear(output, limit);
     const char* path = claw_tool_param_str(inputs, size, "path");
     if (!resolve_path(pf, path, g_wb.path, sizeof(g_wb.path))) {
@@ -165,6 +167,7 @@ static void claw_file_list(void* pf, claw_toolparameter* inputs,
 static void claw_file_read(void* pf, claw_toolparameter* inputs,
                            unsigned int size, char* output, unsigned int limit)
 {
+    LEVEL_GUARD(pf, "Filemanager", output, limit);
     claw_tool_out_clear(output, limit);
     const char* path = claw_tool_param_str(inputs, size, "path");
     if (!path) {
@@ -191,6 +194,7 @@ static void claw_file_read(void* pf, claw_toolparameter* inputs,
 static void claw_file_write(void* pf, claw_toolparameter* inputs,
                             unsigned int size, char* output, unsigned int limit)
 {
+    LEVEL_GUARD(pf, "Filemanager", output, limit);
     claw_tool_out_clear(output, limit);
     const char* path = claw_tool_param_str(inputs, size, "path");
     if (!path) {
@@ -228,6 +232,7 @@ static void claw_file_write(void* pf, claw_toolparameter* inputs,
 static void claw_file_delete(void* pf, claw_toolparameter* inputs,
                              unsigned int size, char* output, unsigned int limit)
 {
+    LEVEL_GUARD(pf, "Filemanager", output, limit);
     claw_tool_out_clear(output, limit);
     const char* path = claw_tool_param_str(inputs, size, "path");
     if (!path || !path[0] || !strcmp(path, ".")) {
@@ -254,6 +259,7 @@ static void claw_file_delete(void* pf, claw_toolparameter* inputs,
 static void claw_file_move(void* pf, claw_toolparameter* inputs,
                            unsigned int size, char* output, unsigned int limit)
 {
+    LEVEL_GUARD(pf, "Filemanager", output, limit);
     claw_tool_out_clear(output, limit);
     const char* from = claw_tool_param_str(inputs, size, "from");
     const char* to = claw_tool_param_str(inputs, size, "to");
@@ -334,6 +340,7 @@ static size_t emit_text(char* out, size_t cap, const char* text)
 static void claw_file_edit(void* pf, claw_toolparameter* inputs,
                            unsigned int size, char* output, unsigned int limit)
 {
+    LEVEL_GUARD(pf, "Filemanager", output, limit);
     claw_tool_out_clear(output, limit);
     const char* path = claw_tool_param_str(inputs, size, "path");
     const char* op = claw_tool_param_str(inputs, size, "op");

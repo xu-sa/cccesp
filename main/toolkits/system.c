@@ -1,5 +1,6 @@
 #include "system.h"
 #include "common.h"
+#include "level.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -51,11 +52,10 @@ static void claw_sys_cat_ota_firmware(char* output, unsigned int limit,
     }
 }
 
-static void claw_sys_get_info(void* pf, claw_toolparameter* inputs,
-                              unsigned int size, char* output, unsigned int limit)
+unsigned int system_info_text(char* output, unsigned int limit)
 {
+    if (!output || limit == 0) return 0;
     claw_tool_out_clear(output, limit);
-    (void)pf; (void)inputs; (void)size;
 
     esp_chip_info_t info;
     esp_chip_info(&info);
@@ -82,12 +82,22 @@ static void claw_sys_get_info(void* pf, claw_toolparameter* inputs,
     claw_sys_cat_mem(output, limit, "internal ram",
                      MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     claw_sys_cat_mem(output, limit, "psram", MALLOC_CAP_SPIRAM);
+    return (unsigned int)strlen(output);
+}
+
+static void claw_sys_get_info(void* pf, claw_toolparameter* inputs,
+                              unsigned int size, char* output, unsigned int limit)
+{
+    LEVEL_GUARD(pf, "System", output, limit);
+    (void)pf; (void)inputs; (void)size;
+    system_info_text(output, limit);
 }
 
 /* 返回本地日期时间（时区由 CONFIG_CLAWBOT_TIMEZONE 设置，依赖 SNTP 同步） */
 static void claw_sys_local_time(void* pf, claw_toolparameter* inputs,
                                 unsigned int size, char* output, unsigned int limit)
 {
+    LEVEL_GUARD(pf, "System", output, limit);
     claw_tool_out_clear(output, limit);
     (void)pf; (void)inputs; (void)size;
 
@@ -115,6 +125,7 @@ static void reboot_cb(void* arg)
 static void claw_sys_reboot(void* pf, claw_toolparameter* inputs,
                             unsigned int size, char* output, unsigned int limit)
 {
+    LEVEL_GUARD(pf, "System", output, limit);
     (void)pf; (void)inputs; (void)size;
 
     if (!s_reboot_timer) {
@@ -125,8 +136,8 @@ static void claw_sys_reboot(void* pf, claw_toolparameter* inputs,
         esp_timer_create(&args, &s_reboot_timer);
     }
     if (s_reboot_timer) {
-        esp_timer_start_once(s_reboot_timer, 300000); /* 300 ms */
-        snprintf(output, limit, "rebooting in 300 ms...");
+        esp_timer_start_once(s_reboot_timer, 1000000);
+        snprintf(output, limit, "rebooting in 10s...");
     } else {
         snprintf(output, limit, "failed to schedule reboot");
     }
@@ -135,6 +146,7 @@ static void claw_sys_reboot(void* pf, claw_toolparameter* inputs,
 static void claw_sys_ota_switch(void* pf, claw_toolparameter* inputs,
                                 unsigned int size, char* output, unsigned int limit)
 {
+    LEVEL_GUARD(pf, "System", output, limit);
     (void)pf; (void)inputs; (void)size;
 
     esp_err_t err = ota_switch_boot_partition();
@@ -147,6 +159,24 @@ static void claw_sys_ota_switch(void* pf, claw_toolparameter* inputs,
         snprintf(output, limit, "switch boot partition failed: %s",
                  esp_err_to_name(err));
     }
+}
+
+/* OTA 工具设计上是阻塞的：直接同步下载/写入并返回结果（不拆后台任务） */
+static void claw_sys_ota(void* pf, claw_toolparameter* inputs,
+                         unsigned int size, char* output, unsigned int limit)
+{
+    LEVEL_GUARD(pf, "System", output, limit);
+    claw_tool_out_clear(output, limit);
+    const char* url = claw_tool_param_str(inputs, size, "url");
+    char msg[256];
+    msg[0] = '\0';
+    esp_err_t err = ota_download(url, NULL, msg, sizeof(msg));
+    if (msg[0])
+        snprintf(output, limit, "%s", msg);
+    else if (err == ESP_OK)
+        snprintf(output, limit, "OTA download finished; reboot to apply");
+    else
+        snprintf(output, limit, "OTA failed: %s", esp_err_to_name(err));
 }
 
 static const claw_tool tools[] = {
@@ -176,6 +206,16 @@ static const claw_tool tools[] = {
                        "Does not compare project name or version. Call reboot to apply.",
         .parameters = "{\"type\":\"object\",\"properties\":{}}",
         .tool = claw_sys_ota_switch,
+    },
+    {
+        .name = "ota",
+        .description = "Download and flash a firmware image from a URL. This is a BLOCKING call: it does not return "
+                       "until the download finishes. WARNING: do NOT run this function directly unless the user "
+                       "explicitly asks for a firmware update.",
+        .parameters = "{\"type\":\"object\",\"properties\":{"
+                      "\"url\":{\"type\":\"string\",\"description\":\"Firmware image URL (https:// by default)\"}},"
+                      "\"required\":[\"url\"]}",
+        .tool = claw_sys_ota,
     },
 };
 

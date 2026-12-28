@@ -1,5 +1,6 @@
 #include "settings.h"
 #include "common.h"
+#include "level.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -32,6 +33,7 @@ static int key_ok(const char* key, char* output, unsigned int limit)
 static void claw_settings_get(void* pf, claw_toolparameter* inputs,
                               unsigned int size, char* output, unsigned int limit)
 {
+    LEVEL_GUARD(pf, "Settings", output, limit);
     (void)pf;
     const char* key = claw_tool_param_str(inputs, size, "key");
     if (!key_ok(key, output, limit))
@@ -58,6 +60,7 @@ static void claw_settings_get(void* pf, claw_toolparameter* inputs,
 static void claw_settings_set(void* pf, claw_toolparameter* inputs,
                               unsigned int size, char* output, unsigned int limit)
 {
+    LEVEL_GUARD(pf, "Settings", output, limit);
     (void)pf;
     const char* key = claw_tool_param_str(inputs, size, "key");
     if (!key_ok(key, output, limit))
@@ -91,6 +94,7 @@ static void claw_settings_set(void* pf, claw_toolparameter* inputs,
 static void claw_settings_list(void* pf, claw_toolparameter* inputs,
                                unsigned int size, char* output, unsigned int limit)
 {
+    LEVEL_GUARD(pf, "Settings", output, limit);
     claw_tool_out_clear(output, limit);
     (void)pf; (void)inputs; (void)size;
 
@@ -121,6 +125,7 @@ static void claw_settings_list(void* pf, claw_toolparameter* inputs,
 static void claw_settings_del(void* pf, claw_toolparameter* inputs,
                               unsigned int size, char* output, unsigned int limit)
 {
+    LEVEL_GUARD(pf, "Settings", output, limit);
     (void)pf;
     const char* key = claw_tool_param_str(inputs, size, "key");
     if (!key_ok(key, output, limit))

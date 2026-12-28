@@ -4,7 +4,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_system.h"
-#include "esp_chip_info.h"
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "esp_err.h"
@@ -14,6 +13,8 @@
 
 #include <sawifi.h>
 #include "telegramBot.h"
+#include "level.h"
+#include "system.h"
 
 typedef struct {
     const char *name;
@@ -36,6 +37,21 @@ static void term_printf(const char *fmt, ...)
     int n = vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
     uart_write_bytes(TERM_UART, buf, (n > 0 && n < sizeof(buf)) ? n : sizeof(buf) - 1);
+}
+
+/* 终端输出时把 "\n" 转成 "\r\n"（直接写 UART，串口终端不会自动回车） */
+static void term_write_crlf(const char *s)
+{
+    while (*s) {
+        const char *nl = strchr(s, '\n');
+        if (!nl) {
+            term_write(s);
+            return;
+        }
+        if (nl > s) uart_write_bytes(TERM_UART, s, (int)(nl - s));
+        uart_write_bytes(TERM_UART, "\r\n", 2);
+        s = nl + 1;
+    }
 }
 
 //commands 
@@ -83,6 +99,9 @@ static void cmd_help(int argc, char **argv)
         "  bot start | stop                    manage Telegram bot\r\n"
         "  bot token [<token>]                 show/set Telegram Bot Token (NVS)\r\n"
         "  bot password [<pass>]               show/set registration password (NVS)\r\n"
+        "  user list                           list users with level and toolkits\r\n"
+        "  user level <chat_id> <1-4>          set a user's permission level\r\n"
+        "  user reset <chat_id>                reset a user to the default level\r\n"
         "  ota <https-firmware-url>            OTA upgrade over WiFi\r\n"
         "  ota_switch                          set next boot to the other OTA firmware\r\n");
 }
@@ -99,15 +118,16 @@ static void cmd_echo(int argc, char **argv)
 static void cmd_info(int argc, char **argv)
 {
     (void)argc; (void)argv;
-    esp_chip_info_t info;
-    esp_chip_info(&info);
-    term_printf(
-        "IDF version : %s\r\n"
-        "Chip        : %s, cores %d, features 0x%x\r\n"
-        "Flash       : %s\r\n",
-        esp_get_idf_version(),
-        CONFIG_IDF_TARGET, info.cores, info.features,
-        (info.features & CHIP_FEATURE_EMB_FLASH) ? "embedded" : "external");
+    /* 与 System 工具组 get_info 输出保持一致；缓冲放堆上，避免占用 3.5KB 主任务栈 */
+    const unsigned int cap = 2048;
+    char *buf = malloc(cap);
+    if (!buf) {
+        term_write("out of memory\r\n");
+        return;
+    }
+    system_info_text(buf, cap);
+    term_write_crlf(buf);
+    free(buf);
 }
 
 static void cmd_uptime(int argc, char **argv)
@@ -209,6 +229,55 @@ static void cmd_bot(int argc,char **argv)
     term_write("Unknown option. Usage: bot start | stop | token [<token>] | password [<pass>]\r\n");
 }
 
+static void cmd_user(int argc, char **argv)
+{
+    if (argc < 2) {
+        term_write(
+            "Usage:\r\n"
+            "  user list                        list users with level and toolkits\r\n"
+            "  user level <chat_id> <1-4>       set a user's permission level\r\n"
+            "  user reset <chat_id>             reset a user to the default level\r\n");
+        return;
+    }
+    if (!strcmp(argv[1], "list")) {
+        /* 不放在栈上：主任务栈仅 3.5KB，该缓冲会挤占 user level 等路径的余量 */
+        char *buf = malloc(1024);
+        if (!buf) {
+            term_write("out of memory\r\n");
+            return;
+        }
+        int n = telegrambot_list_users(buf, 1024);
+        if (n <= 0) term_write("no users\r\n");
+        else term_write(buf);
+        free(buf);
+        return;
+    }
+    if ((!strcmp(argv[1], "level") || !strcmp(argv[1], "reset")) && argc >= 3) {
+        int64_t chat_id = (int64_t)strtoll(argv[2], NULL, 10);
+        char level = LEVEL_DEFAULT;
+        if (!strcmp(argv[1], "level")) {
+            if (argc < 4) {
+                term_write("Usage: user level <chat_id> <1-4>\r\n");
+                return;
+            }
+            level = (char)atoi(argv[3]);
+            if (level < LEVEL_MIN || level > LEVEL_MAX) {
+                term_write("level must be 1..4\r\n");
+                return;
+            }
+        }
+        int r = telegrambot_set_level(chat_id, level);
+        if (r == 1)
+            term_printf("User %lld level set to %d\r\n", (long long)chat_id, (int)level);
+        else if (r == 0)
+            term_write("User not found\r\n");
+        else
+            term_write("Failed to set level\r\n");
+        return;
+    }
+    term_write("Unknown option. Usage: user list | level <chat_id> <1-4> | reset <chat_id>\r\n");
+}
+
 static const cmd_t g_cmds[] = {
     {"help","display help",cmd_help},
     {"echo","echo text",cmd_echo},
@@ -219,6 +288,7 @@ static const cmd_t g_cmds[] = {
     {"reboot","reboot",cmd_reboot},
     {"wifi","ap | sta [<ssid> <pass>] | off",cmd_wifi},
     {"bot","manage telegram bot: start/stop",cmd_bot},
+    {"user","manage user permission levels",cmd_user},
     {"ota", "ota <https-url>", cmd_ota},
     {"ota_switch", "set next boot to the other OTA firmware", cmd_ota_switch},
     {"","",NULL}

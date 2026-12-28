@@ -16,7 +16,7 @@
   - Scheduler —— 定时任务（一次性）
 - **WiFi OTA 升级**：基于 ESP-IDF `esp_https_ota`，通过 UART0 命令 `ota <url>` 下载固件并写入备用 OTA 分区；默认只允许 HTTPS，也可选开启 HTTP/IP 直连用于局域网测试。
 - **固件服务器**：`script/ota_server.py` 提供简单的上位机 HTTP 固件托管、上传与清单服务。
-- **UART0 命令行**：`help / echo / info / uptime / heap / clear / reboot / wifi / bot / ota` 等命令。
+- **UART0 命令行**：`help / echo / info / uptime / heap / clear / reboot / wifi / bot / user / ota` 等命令。
 - **外设驱动**：I2C / SPI / UART / ADC / LEDC，含 GPIO、电机（舵机/直流/步进）、传感器（BH1750 / BME280 / HC-SR04）、OLED（SSD1306）。
 
 ## Menuconfig 配置项
